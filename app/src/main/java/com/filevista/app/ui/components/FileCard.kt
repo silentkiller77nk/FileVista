@@ -1,0 +1,169 @@
+package com.filevista.app.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.Note
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.TableView
+import androidx.compose.material.icons.filled.Web
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.filevista.app.data.model.FileItem
+import com.filevista.app.data.model.FileType
+import com.filevista.app.ui.theme.FileVistaPurple
+
+@Composable
+fun FileCard(
+    file: FileItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showEditBadge: Boolean = true,
+    onToggleFavorite: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+    removeContentDescription: String = "Remove"
+) {
+    val extension = file.name.substringAfterLast('.', "").takeIf { it.isNotBlank() }
+        ?.uppercase() ?: file.fileType.displayName
+    val dateText = if (file.lastOpened > 0L) "Opened ${file.formattedLastOpened}" else file.formattedDate
+
+    ElevatedCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.5.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .background(
+                        color = Color(file.fileType.badgeColor),
+                        shape = RoundedCornerShape(12.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = fileIcon(file.fileType),
+                    contentDescription = file.fileType.displayName,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(14.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = file.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = "$extension · ${file.formattedSize} · $dateText",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (file.fileType.canEdit && showEditBadge) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = FileVistaPurple.copy(alpha = 0.12f)
+                    ) {
+                        Text(
+                            text = "Editable",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = FileVistaPurple,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            if (onToggleFavorite != null) {
+                IconButton(onClick = onToggleFavorite) {
+                    Icon(
+                        imageVector = if (file.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = if (file.isFavorite) "Remove from favorites" else "Add to favorites",
+                        tint = if (file.isFavorite) FileVistaPurple else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (onRemove != null) {
+                IconButton(onClick = onRemove) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = removeContentDescription,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+fun fileIcon(fileType: FileType): ImageVector {
+    return when (fileType) {
+        FileType.PDF -> Icons.Default.PictureAsPdf
+        FileType.DOCX, FileType.DOC, FileType.PPTX, FileType.RTF -> Icons.Default.Description
+        FileType.TXT, FileType.MD -> Icons.AutoMirrored.Filled.Note
+        FileType.CSV, FileType.XLSX, FileType.XLS -> Icons.Default.TableView
+        FileType.JSON, FileType.XML, FileType.CSS, FileType.LOG, FileType.SQL -> Icons.Default.Code
+        FileType.HTML -> Icons.Default.Web
+        FileType.KOTLIN, FileType.JAVA, FileType.PYTHON, FileType.JAVASCRIPT,
+        FileType.TYPESCRIPT, FileType.CPP, FileType.CSHARP ->
+            Icons.Default.Code
+        FileType.PNG, FileType.JPG, FileType.JPEG, FileType.WEBP, FileType.GIF, FileType.BMP,
+        FileType.SVG -> Icons.Default.Image
+        FileType.UNKNOWN -> Icons.AutoMirrored.Filled.InsertDriveFile
+    }
+}

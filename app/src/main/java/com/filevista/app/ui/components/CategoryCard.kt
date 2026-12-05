@@ -1,0 +1,99 @@
+package com.filevista.app.ui.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.filevista.app.R
+import com.filevista.app.data.model.FileCategory
+import com.filevista.app.ui.theme.FileVistaPurple
+
+@Composable
+fun CategoryCard(
+    category: FileCategory,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false
+) {
+    val label = when (category) {
+        FileCategory.ALL -> stringResource(id = R.string.cat_all)
+        FileCategory.DOCUMENTS -> stringResource(id = R.string.cat_documents)
+        FileCategory.CODE -> stringResource(id = R.string.cat_code)
+        FileCategory.IMAGES -> stringResource(id = R.string.cat_images)
+        FileCategory.NOTES -> stringResource(id = R.string.cat_notes)
+        FileCategory.SHEETS -> stringResource(id = R.string.cat_sheets)
+    }
+
+    val cardColor by animateColorAsState(
+        targetValue = if (selected) FileVistaPurple else MaterialTheme.colorScheme.surface,
+        label = "categoryCardColor"
+    )
+    val textColor = if (selected) FileVistaPurple else MaterialTheme.colorScheme.onSurface
+    val iconTint = if (selected) Color.White else FileVistaPurple
+
+    Column(
+        modifier = modifier
+            .width(80.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(54.dp)
+                .background(
+                    color = cardColor,
+                    shape = RoundedCornerShape(16.dp)
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (selected) FileVistaPurple else MaterialTheme.colorScheme.outline,
+                    shape = RoundedCornerShape(16.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                imageVector = icon,
+                contentDescription = label,
+                modifier = Modifier.size(24.dp),
+                colorFilter = ColorFilter.tint(iconTint)
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = textColor,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+        )
+    }
+}
