@@ -17,7 +17,8 @@ data class FileItem(
     val lastModified: Long,
     val isFavorite: Boolean = false,
     val previewSnippet: String? = null,
-    val lastOpened: Long = 0L
+    val lastOpened: Long = 0L,
+    val mimeType: String? = null
 ) {
     val formattedSize: String
         get() = formatFileSize(sizeBytes)

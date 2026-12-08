@@ -67,7 +67,7 @@ fun FilePreviewScreen(
     onToggleFavorite: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val file = viewModel.file
+    val file by viewModel.currentFile.collectAsState()
     val state by viewModel.state.collectAsState()
     var zoom by remember(file.uriString) { mutableFloatStateOf(1f) }
     var showInfo by remember { mutableStateOf(false) }
@@ -170,7 +170,7 @@ fun FilePreviewScreen(
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(16.dp))
-                        OutlinedButton(onClick = viewModel::load) {
+                        OutlinedButton(onClick = viewModel::retry) {
                             Text("Retry")
                         }
                     }

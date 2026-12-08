@@ -14,6 +14,7 @@ import androidx.exifinterface.media.ExifInterface
 import com.caverock.androidsvg.SVG
 import com.caverock.androidsvg.SVGParseException
 import com.filevista.app.data.model.FileItem
+import com.filevista.app.data.model.FileType
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -31,7 +32,8 @@ class FilePreviewRepository(
 
     fun load(file: FileItem): PreviewContent {
         val uri = Uri.parse(file.uriString)
-        return when (FilePreviewRouter.route(file.name)) {
+        val effectiveMime = file.mimeType ?: safeGetType(uri)
+        return when (FilePreviewRouter.route(file.name, effectiveMime)) {
             PreviewKind.PDF -> renderPdfPage(uri, 0)
             PreviewKind.DOCX -> readDocx(uri, file.sizeBytes)
             PreviewKind.XLSX -> readXlsx(uri, file.sizeBytes)
@@ -43,7 +45,7 @@ class FilePreviewRepository(
             PreviewKind.HTML -> readHtml(uri)
             PreviewKind.XML -> readText(uri, "XML")
             PreviewKind.CODE -> readText(uri, file.fileType.displayName)
-            PreviewKind.IMAGE -> readImage(uri, file.name)
+            PreviewKind.IMAGE -> readImage(uri, file.name, effectiveMime, file.sizeBytes)
             PreviewKind.SVG -> readSvg(uri)
             PreviewKind.UNSUPPORTED -> throw IOException("This file type cannot be previewed.")
         }
@@ -234,16 +236,37 @@ class FilePreviewRepository(
         )
     }
 
-    private fun readImage(uri: Uri, fileName: String): PreviewContent.Image {
+    private fun readImage(
+        uri: Uri,
+        fileName: String,
+        mimeType: String?,
+        sizeBytes: Long
+    ): PreviewContent.Image {
+        if (sizeBytes > MAX_IMAGE_BYTES) {
+            throw IOException("This image exceeds the 32 MB safe preview size limit.")
+        }
+        val bounded = readBounded(uri, MAX_IMAGE_BYTES)
+        if (bounded.truncated) {
+            throw IOException("This image exceeds the 32 MB safe preview size limit.")
+        }
+        val bytes = bounded.bytes
+        if (bytes.isEmpty()) {
+            throw IOException("This image file is empty.")
+        }
+
         val extension = fileName.substringAfterLast('.', "").lowercase()
-        val animated = extension == "gif"
-        val orientation = if (extension in EXIF_EXTENSIONS) {
+        val normalizedMime = FileType.normalizeMimeType(mimeType)
+        val animated = extension == "gif" || normalizedMime == "image/gif"
+        val checkExif = extension in EXIF_EXTENSIONS || normalizedMime in EXIF_MIME_TYPES
+        val orientation = if (checkExif) {
             try {
-                contentResolver.openInputStream(uri)?.use { input ->
+                ByteArrayInputStream(bytes).use { input ->
                     val exif = ExifInterface(input)
                     exif.rotationDegrees to exif.isFlipped
-                } ?: (0 to false)
+                }
             } catch (_: IOException) {
+                0 to false
+            } catch (_: IllegalArgumentException) {
                 0 to false
             }
         } else {
@@ -251,9 +274,7 @@ class FilePreviewRepository(
         }
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        contentResolver.openInputStream(uri)?.use { input ->
-            BitmapFactory.decodeStream(input, null, bounds)
-        } ?: throw IOException("Unable to read this image.")
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
             throw IOException("This image is corrupted or unsupported.")
         }
@@ -261,9 +282,8 @@ class FilePreviewRepository(
             inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight)
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        val decoded = contentResolver.openInputStream(uri)?.use { input ->
-            BitmapFactory.decodeStream(input, null, options)
-        } ?: throw IOException("Unable to decode this image.")
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            ?: throw IOException("Unable to decode this image.")
         if (orientation.first == 0 && !orientation.second) {
             return PreviewContent.Image(decoded, animated)
         }
@@ -282,6 +302,18 @@ class FilePreviewRepository(
         )
         if (corrected !== decoded) decoded.recycle()
         return PreviewContent.Image(corrected, animated)
+    }
+
+    private fun safeGetType(uri: Uri): String? {
+        return try {
+            contentResolver.getType(uri)?.takeIf { it.isNotBlank() }
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: UnsupportedOperationException) {
+            null
+        }
     }
 
     private fun readSvg(uri: Uri): PreviewContent.Image {
@@ -338,8 +370,10 @@ class FilePreviewRepository(
 
     private companion object {
         val EXIF_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
+        val EXIF_MIME_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/x-png", "image/webp")
         const val MAX_TEXT_BYTES = 512 * 1024
         const val MAX_SVG_BYTES = 3 * 1024 * 1024
+        const val MAX_IMAGE_BYTES = 32 * 1024 * 1024
         const val MAX_OOXML_FILE_BYTES = 25L * 1024 * 1024
         const val MAX_RENDER_DIMENSION = 2048
         const val MAX_BITMAP_PIXELS = 4_194_304L

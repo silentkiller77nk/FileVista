@@ -72,4 +72,35 @@ class FilePreviewRouterTest {
         assertEquals(FileType.XLSX, FileType.fromFileName("sample.xlsx"))
         assertEquals(FileType.PPTX, FileType.fromFileName("sample.pptx"))
     }
+
+    @Test
+    fun routesFilesWithMissingOrUnusualNamesUsingMimeType() {
+        assertEquals(PreviewKind.IMAGE, FilePreviewRouter.route("image:12345", "image/jpeg"))
+        assertEquals(PreviewKind.IMAGE, FilePreviewRouter.route("photo", "image/png"))
+        assertEquals(PreviewKind.IMAGE, FilePreviewRouter.route("download.bin", "image/webp"))
+        assertEquals(PreviewKind.IMAGE, FilePreviewRouter.route("anim", "image/gif"))
+        assertEquals(PreviewKind.IMAGE, FilePreviewRouter.route("bitmap", "image/bmp"))
+        assertEquals(PreviewKind.SVG, FilePreviewRouter.route("vector_item", "image/svg+xml"))
+        assertEquals(PreviewKind.PDF, FilePreviewRouter.route("document", "application/pdf"))
+        assertEquals(PreviewKind.TEXT, FilePreviewRouter.route("notes", "text/plain; charset=utf-8"))
+        assertEquals(PreviewKind.IMAGE, FilePreviewRouter.route("IMG_001", "IMAGE/JPG"))
+    }
+
+    @Test
+    fun keepsUnsupportedMimeTypesAndInvalidFilesAsUnsupported() {
+        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("clip", "video/mp4"))
+        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("song", "audio/mpeg"))
+        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("bundle", "application/zip"))
+        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("unknown", null))
+        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("unknown", ""))
+    }
+
+    @Test
+    fun resolvesFileTypeFromExtensionOrMimeFallback() {
+        assertEquals(FileType.JPG, FileType.resolve("photo", "image/jpeg"))
+        assertEquals(FileType.PNG, FileType.resolve("image:99", "image/png"))
+        assertEquals(FileType.SVG, FileType.resolve("icon", "image/svg+xml"))
+        assertEquals(FileType.PNG, FileType.resolve("image.png", "application/octet-stream"))
+        assertEquals(FileType.UNKNOWN, FileType.resolve("no-extension", "application/octet-stream"))
+    }
 }

@@ -99,17 +99,18 @@ class SafFileRepository(
         }
     }
 
-    private fun queryMetadata(uri: Uri): FileItem? = queryMetadata(uri, includeModifiedDate = true)
+    private fun queryMetadata(uri: Uri): FileItem? = queryMetadata(uri, includeExtendedColumns = true)
 
-    private fun queryMetadata(uri: Uri, includeModifiedDate: Boolean): FileItem? {
+    private fun queryMetadata(uri: Uri, includeExtendedColumns: Boolean): FileItem? {
         return try {
             resolver.query(
                 uri,
-                if (includeModifiedDate) {
+                if (includeExtendedColumns) {
                     arrayOf(
                         OpenableColumns.DISPLAY_NAME,
                         OpenableColumns.SIZE,
-                        DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                        DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE
                     )
                 } else {
                     arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
@@ -124,6 +125,14 @@ class SafFileRepository(
                     val sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE)
                     val name = if (nameColumn >= 0) cursor.getString(nameColumn) else null
                     val modified = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    val mimeColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val cursorMime = if (mimeColumn >= 0 && !cursor.isNull(mimeColumn)) {
+                        cursor.getString(mimeColumn)
+                    } else {
+                        null
+                    }
+                    val resolvedMime = cursorMime?.takeIf { it.isNotBlank() }
+                        ?: safeGetType(uri)
                     val displayName = name?.takeIf { it.isNotBlank() }
                         ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
                         ?: return null
@@ -131,7 +140,7 @@ class SafFileRepository(
                         id = uri.toString(),
                         name = displayName,
                         uriString = uri.toString(),
-                        fileType = FileType.fromFileName(displayName),
+                        fileType = FileType.resolve(displayName, resolvedMime),
                         sizeBytes = if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) {
                             cursor.getLong(sizeColumn)
                         } else {
@@ -141,19 +150,32 @@ class SafFileRepository(
                             cursor.getLong(modified)
                         } else {
                             0L
-                        }
+                        },
+                        mimeType = resolvedMime
                     )
                 }
         } catch (error: SecurityException) {
             Log.w(TAG, "No access to selected document: $uri", error)
             null
         } catch (error: IllegalArgumentException) {
-            if (includeModifiedDate) return queryMetadata(uri, includeModifiedDate = false)
+            if (includeExtendedColumns) return queryMetadata(uri, includeExtendedColumns = false)
             Log.w(TAG, "Document provider rejected selected URI: $uri", error)
             null
         } catch (error: UnsupportedOperationException) {
-            if (includeModifiedDate) return queryMetadata(uri, includeModifiedDate = false)
+            if (includeExtendedColumns) return queryMetadata(uri, includeExtendedColumns = false)
             Log.w(TAG, "Document provider does not support metadata queries: $uri", error)
+            null
+        }
+    }
+
+    private fun safeGetType(uri: Uri): String? {
+        return try {
+            resolver.getType(uri)?.takeIf { it.isNotBlank() }
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: UnsupportedOperationException) {
             null
         }
     }

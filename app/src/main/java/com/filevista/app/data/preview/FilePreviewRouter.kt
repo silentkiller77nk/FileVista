@@ -1,5 +1,7 @@
 package com.filevista.app.data.preview
 
+import com.filevista.app.data.model.FileType
+
 enum class PreviewKind {
     PDF,
     DOCX,
@@ -18,7 +20,15 @@ enum class PreviewKind {
 }
 
 object FilePreviewRouter {
-    fun route(fileName: String): PreviewKind {
+    fun route(fileName: String, mimeType: String? = null): PreviewKind {
+        val byExtension = routeByExtension(fileName)
+        if (byExtension != PreviewKind.UNSUPPORTED) {
+            return byExtension
+        }
+        return routeByMimeType(mimeType)
+    }
+
+    private fun routeByExtension(fileName: String): PreviewKind {
         return when (fileName.substringAfterLast('.', "").lowercase()) {
             "pdf" -> PreviewKind.PDF
             "docx" -> PreviewKind.DOCX
@@ -33,6 +43,26 @@ object FilePreviewRouter {
             "log", "js", "css", "py", "java", "kt", "sql" -> PreviewKind.CODE
             "jpg", "jpeg", "png", "webp", "gif", "bmp" -> PreviewKind.IMAGE
             "svg" -> PreviewKind.SVG
+            else -> PreviewKind.UNSUPPORTED
+        }
+    }
+
+    private fun routeByMimeType(mimeType: String?): PreviewKind {
+        val normalized = FileType.normalizeMimeType(mimeType) ?: return PreviewKind.UNSUPPORTED
+        return when (normalized) {
+            "application/pdf" -> PreviewKind.PDF
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> PreviewKind.DOCX
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> PreviewKind.XLSX
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> PreviewKind.PPTX
+            "text/plain" -> PreviewKind.TEXT
+            "text/markdown", "text/x-markdown" -> PreviewKind.MARKDOWN
+            "application/json", "text/json" -> PreviewKind.JSON
+            "text/csv", "text/comma-separated-values" -> PreviewKind.CSV
+            "text/html" -> PreviewKind.HTML
+            "application/xml", "text/xml" -> PreviewKind.XML
+            "image/svg+xml" -> PreviewKind.SVG
+            "image/jpeg", "image/jpg", "image/png", "image/x-png",
+            "image/webp", "image/gif", "image/bmp", "image/x-ms-bmp" -> PreviewKind.IMAGE
             else -> PreviewKind.UNSUPPORTED
         }
     }

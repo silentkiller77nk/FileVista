@@ -139,4 +139,26 @@ class FileLibraryStoreTest {
         assertEquals(900L, reloadedFav.lastOpened)
         assertTrue(store2.isFavorite(tamilFile.uriString))
     }
+
+    @Test
+    fun preservesMimeTypeAcrossReloadsForExtensionlessFiles() {
+        val storage = InMemoryStorage()
+        val store1 = FileLibraryStore(storage)
+        val extensionlessImage = FileItem(
+            id = "content://media/external/images/media/42",
+            name = "IMG_42",
+            uriString = "content://media/external/images/media/42",
+            fileType = FileType.resolve("IMG_42", "image/jpeg"),
+            sizeBytes = 2048L,
+            lastModified = 12345L,
+            mimeType = "image/jpeg"
+        )
+
+        store1.recordOpenedFile(extensionlessImage)
+
+        val store2 = FileLibraryStore(storage)
+        val reloaded = store2.loadRecentFiles().single()
+        assertEquals("image/jpeg", reloaded.mimeType)
+        assertEquals(FileType.JPG, reloaded.fileType)
+    }
 }

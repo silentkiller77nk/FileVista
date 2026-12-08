@@ -90,5 +90,40 @@ enum class FileType(
                     else -> UNKNOWN
                 }
         }
+
+        fun fromMimeType(mimeType: String?): FileType {
+            val normalized = normalizeMimeType(mimeType) ?: return UNKNOWN
+            return when (normalized) {
+                "image/png", "image/x-png" -> PNG
+                "image/jpeg", "image/jpg" -> JPG
+                "image/webp" -> WEBP
+                "image/gif" -> GIF
+                "image/bmp", "image/x-ms-bmp" -> BMP
+                "image/svg+xml" -> SVG
+                "application/pdf" -> PDF
+                "text/plain" -> TXT
+                "text/markdown", "text/x-markdown" -> MD
+                "text/csv", "text/comma-separated-values" -> CSV
+                "application/json", "text/json" -> JSON
+                "text/html" -> HTML
+                "application/xml", "text/xml" -> XML
+                else -> entries.firstOrNull {
+                    it != UNKNOWN && it.mimeType.equals(normalized, ignoreCase = true)
+                } ?: UNKNOWN
+            }
+        }
+
+        fun resolve(fileName: String, mimeType: String? = null): FileType {
+            val byName = fromFileName(fileName)
+            return if (byName != UNKNOWN) byName else fromMimeType(mimeType)
+        }
+
+        fun normalizeMimeType(mimeType: String?): String? {
+            return mimeType
+                ?.substringBefore(';')
+                ?.trim()
+                ?.lowercase()
+                ?.takeIf { it.isNotBlank() }
+        }
     }
 }

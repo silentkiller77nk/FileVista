@@ -23,9 +23,29 @@ sealed interface PreviewUiState {
 }
 
 class FilePreviewViewModel(
-    val file: FileItem,
-    private val repository: FilePreviewRepository
+    initialFile: FileItem,
+    private val loadContent: suspend (FileItem) -> PreviewContent,
+    private val renderPdfPageContent: suspend (FileItem, Int) -> PreviewContent.Pdf,
+    private val refreshMetadata: (suspend (FileItem) -> FileItem?)? = null,
+    private val closeResources: () -> Unit = {}
 ) : ViewModel() {
+    constructor(
+        file: FileItem,
+        repository: FilePreviewRepository,
+        refreshMetadata: (suspend (FileItem) -> FileItem?)? = null
+    ) : this(
+        initialFile = file,
+        loadContent = { item -> repository.load(item) },
+        renderPdfPageContent = { item, pageIndex -> repository.renderPdfPage(item, pageIndex) },
+        refreshMetadata = refreshMetadata,
+        closeResources = { repository.close() }
+    )
+
+    private val _currentFile = MutableStateFlow(initialFile)
+    val currentFile: StateFlow<FileItem> = _currentFile.asStateFlow()
+    val file: FileItem
+        get() = _currentFile.value
+
     private val _state = MutableStateFlow<PreviewUiState>(PreviewUiState.Loading)
     val state: StateFlow<PreviewUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
@@ -34,12 +54,30 @@ class FilePreviewViewModel(
         load()
     }
 
-    fun load() {
+    fun retry() {
+        load(forceMetadataRefresh = true)
+    }
+
+    fun load(forceMetadataRefresh: Boolean = false) {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _state.value = PreviewUiState.Loading
             try {
-                val content = withContext(Dispatchers.IO) { repository.load(file) }
+                val targetFile = withContext(Dispatchers.IO) {
+                    val current = _currentFile.value
+                    val needsMetadata = forceMetadataRefresh ||
+                        current.sizeBytes < 0L ||
+                        current.mimeType.isNullOrBlank()
+                    if (needsMetadata && refreshMetadata != null) {
+                        val refreshed = refreshMetadata.invoke(current)
+                            ?: throw SecurityException("File is no longer accessible.")
+                        _currentFile.value = refreshed
+                        refreshed
+                    } else {
+                        current
+                    }
+                }
+                val content = withContext(Dispatchers.IO) { loadContent(targetFile) }
                 _state.value = PreviewUiState.Ready(content)
             } catch (error: CancellationException) {
                 throw error
@@ -53,6 +91,8 @@ class FilePreviewViewModel(
                 _state.value = PreviewUiState.Error("This file is corrupted or uses an unsupported format.")
             } catch (error: IllegalStateException) {
                 _state.value = PreviewUiState.Error("This file could not be rendered.")
+            } catch (error: OutOfMemoryError) {
+                _state.value = PreviewUiState.Error("This file is too large to display on this device.")
             }
         }
     }
@@ -67,7 +107,7 @@ class FilePreviewViewModel(
             _state.value = PreviewUiState.Loading
             try {
                 val page = withContext(Dispatchers.IO) {
-                    repository.renderPdfPage(file, requestedPage)
+                    renderPdfPageContent(_currentFile.value, requestedPage)
                 }
                 _state.value = PreviewUiState.Ready(page)
             } catch (error: CancellationException) {
@@ -82,23 +122,26 @@ class FilePreviewViewModel(
                 _state.value = PreviewUiState.Error("This PDF page is corrupted or unavailable.")
             } catch (error: IllegalStateException) {
                 _state.value = PreviewUiState.Error("This PDF page could not be rendered.")
+            } catch (error: OutOfMemoryError) {
+                _state.value = PreviewUiState.Error("This PDF page is too large to render on this device.")
             }
         }
     }
 
     override fun onCleared() {
-        repository.close()
+        closeResources()
     }
 }
 
 class FilePreviewViewModelFactory(
     private val file: FileItem,
-    private val repository: FilePreviewRepository
+    private val repository: FilePreviewRepository,
+    private val refreshMetadata: (suspend (FileItem) -> FileItem?)? = null
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (!modelClass.isAssignableFrom(FilePreviewViewModel::class.java)) {
             throw IllegalArgumentException("Unsupported preview ViewModel type: ${modelClass.name}")
         }
-        return modelClass.cast(FilePreviewViewModel(file, repository))
+        return modelClass.cast(FilePreviewViewModel(file, repository, refreshMetadata))
     }
 }

@@ -266,19 +266,31 @@ fun FileVistaNavHost() {
                 val uriString = backStackEntry.arguments?.getString("documentUri").orEmpty()
                 val file = recentFiles.firstOrNull { it.uriString == uriString }
                     ?: favoriteFiles.firstOrNull { it.uriString == uriString }
-                    ?: FileItem(
-                        id = uriString,
-                        name = Uri.parse(uriString).lastPathSegment ?: "Document",
-                        uriString = uriString,
-                        fileType = FileType.fromFileName(Uri.parse(uriString).lastPathSegment.orEmpty()),
-                        sizeBytes = -1,
-                        lastModified = 0
-                    )
+                    ?: run {
+                        val parsedUri = Uri.parse(uriString)
+                        val fallbackName = parsedUri.lastPathSegment?.substringAfterLast('/')
+                            ?.takeIf { it.isNotBlank() } ?: "Document"
+                        val fallbackMime = try {
+                            context.contentResolver.getType(parsedUri)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        FileItem(
+                            id = uriString,
+                            name = fallbackName,
+                            uriString = uriString,
+                            fileType = FileType.resolve(fallbackName, fallbackMime),
+                            sizeBytes = -1,
+                            lastModified = 0,
+                            mimeType = fallbackMime
+                        )
+                    }
                 val isFav = favoriteFiles.any { it.uriString == uriString }
                 val factory = remember(uriString, file) {
                     FilePreviewViewModelFactory(
-                        file,
-                        FilePreviewRepository(context.contentResolver)
+                        file = file,
+                        repository = FilePreviewRepository(context.contentResolver),
+                        refreshMetadata = { item -> repository.refreshFile(item) }
                     )
                 }
                 val previewViewModel: FilePreviewViewModel = viewModel(

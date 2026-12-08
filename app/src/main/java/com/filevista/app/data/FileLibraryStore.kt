@@ -118,6 +118,9 @@ class FileLibraryStore(
                 append("\"size\":").append(file.sizeBytes).append(',')
                 append("\"modified\":").append(file.lastModified).append(',')
                 append("\"opened\":").append(file.lastOpened)
+                if (!file.mimeType.isNullOrBlank()) {
+                    append(",\"mime\":\"").append(escapeJson(file.mimeType)).append('"')
+                }
                 append('}')
             }
         }
@@ -139,15 +142,17 @@ class FileLibraryStore(
             val uri = fields["uri"].orEmpty()
             val name = fields["name"].orEmpty()
             if (uri.isNotBlank() && name.isNotBlank()) {
+                val mimeType = fields["mime"]?.takeIf { it.isNotBlank() }
                 items.add(
                     FileItem(
                         id = uri,
                         name = name,
                         uriString = uri,
-                        fileType = FileType.fromFileName(name),
+                        fileType = FileType.resolve(name, mimeType),
                         sizeBytes = fields["size"]?.toLongOrNull() ?: -1L,
                         lastModified = fields["modified"]?.toLongOrNull() ?: 0L,
-                        lastOpened = fields["opened"]?.toLongOrNull() ?: 0L
+                        lastOpened = fields["opened"]?.toLongOrNull() ?: 0L,
+                        mimeType = mimeType
                     )
                 )
             }
