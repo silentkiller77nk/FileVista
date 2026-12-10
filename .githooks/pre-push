@@ -1,0 +1,29 @@
+#!/bin/sh
+if command -v python >/dev/null 2>&1; then
+    PY_CMD="python"
+elif command -v py >/dev/null 2>&1 && py -3 -V >/dev/null 2>&1; then
+    PY_CMD="py -3"
+else
+    echo "ERROR: Python (python or py -3) not found. Failing closed." >&2
+    exit 1
+fi
+
+ZERO="0000000000000000000000000000000000000000"
+
+while read local_ref local_sha remote_ref remote_sha; do
+    if [ "$local_sha" = "$ZERO" ]; then
+        echo "ERROR: Deleting remote ref '$remote_ref' is forbidden." >&2
+        exit 1
+    fi
+    if [ "$remote_sha" != "$ZERO" ]; then
+        if ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+            echo "ERROR: Remote object $remote_sha for '$remote_ref' is unknown locally. Fetch first." >&2
+            exit 1
+        fi
+        if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+            echo "ERROR: Non-fast-forward push to '$remote_ref' ($remote_sha -> $local_sha) is forbidden." >&2
+            exit 1
+        fi
+    fi
+done
+exit 0

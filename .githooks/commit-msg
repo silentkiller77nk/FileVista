@@ -1,0 +1,43 @@
+#!/bin/sh
+if [ -z "$FILEVISTA_ROLE" ]; then
+    echo "ERROR: FILEVISTA_ROLE is not set. Aborting commit-msg." >&2
+    exit 1
+fi
+
+if command -v python >/dev/null 2>&1; then
+    PY_CMD="python"
+elif command -v py >/dev/null 2>&1 && py -3 -V >/dev/null 2>&1; then
+    PY_CMD="py -3"
+else
+    echo "ERROR: Python (python or py -3) not found. Failing closed." >&2
+    exit 1
+fi
+
+exec $PY_CMD - "$1" "$FILEVISTA_ROLE" <<'PYEOF'
+import re
+import sys
+from pathlib import Path
+
+msg_path = Path(sys.argv[1])
+role = sys.argv[2]
+text = msg_path.read_text(encoding="utf-8")
+lines = text.splitlines()
+
+has_role = any(re.match(r"^Role:\s*\S+\s*$", ln.strip()) for ln in lines if not ln.startswith("#"))
+if not has_role:
+    # Insert before comment lines if any, else append
+    out = []
+    inserted = False
+    for ln in lines:
+        if not inserted and ln.startswith("#"):
+            if out and out[-1].strip():
+                out.append("")
+            out.append(f"Role: {role}")
+            inserted = True
+        out.append(ln)
+    if not inserted:
+        if out and out[-1].strip():
+            out.append("")
+        out.append(f"Role: {role}")
+    msg_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+PYEOF

@@ -1,0 +1,65 @@
+#!/bin/sh
+if [ -z "$FILEVISTA_ROLE" ]; then
+    echo "ERROR: FILEVISTA_ROLE is not set. Aborting commit." >&2
+    exit 1
+fi
+
+if command -v python >/dev/null 2>&1; then
+    PY_CMD="python"
+elif command -v py >/dev/null 2>&1 && py -3 -V >/dev/null 2>&1; then
+    PY_CMD="py -3"
+else
+    echo "ERROR: Python (python or py -3) not found. Failing closed." >&2
+    exit 1
+fi
+
+MANIFEST="scripts/guard/guard_manifest.sha256"
+HUMAN_HASH_FILE="${FILEVISTA_HUMAN_HASH:-C:/Users/s0764/Desktop/FileVista-testkit/human/guard_manifest.sha256.txt}"
+
+if [ ! -f "$MANIFEST" ]; then
+    echo "ERROR: Missing $MANIFEST. Failing closed." >&2
+    exit 1
+fi
+
+if [ ! -f "$HUMAN_HASH_FILE" ]; then
+    echo "ERROR: Missing human-held hash file: $HUMAN_HASH_FILE. Failing closed." >&2
+    exit 1
+fi
+
+$PY_CMD - "$MANIFEST" "$HUMAN_HASH_FILE" <<'PYEOF'
+import hashlib
+import sys
+from pathlib import Path
+
+manifest_path = Path(sys.argv[1])
+human_hash_path = Path(sys.argv[2])
+
+expected_manifest_hash = human_hash_path.read_text(encoding="utf-8").strip().split()[0].lower()
+actual_manifest_hash = hashlib.sha256(manifest_path.read_bytes()).hexdigest().lower()
+if actual_manifest_hash != expected_manifest_hash:
+    print(f"ERROR: guard_manifest.sha256 hash mismatch! expected={expected_manifest_hash} actual={actual_manifest_hash}", file=sys.stderr)
+    sys.exit(1)
+
+for raw in manifest_path.read_text(encoding="utf-8").splitlines():
+    line = raw.strip()
+    if not line:
+        continue
+    parts = line.split(None, 1)
+    if len(parts) != 2:
+        print(f"ERROR: Invalid manifest line: {line}", file=sys.stderr)
+        sys.exit(1)
+    expected_hash, rel_path = parts[0].lower(), parts[1].strip().lstrip("*")
+    target = Path(rel_path)
+    if not target.is_file():
+        print(f"ERROR: Missing guarded file: {rel_path}", file=sys.stderr)
+        sys.exit(1)
+    actual_hash = hashlib.sha256(target.read_bytes()).hexdigest().lower()
+    if actual_hash != expected_hash:
+        print(f"ERROR: Hash mismatch for {rel_path}", file=sys.stderr)
+        sys.exit(1)
+PYEOF
+if [ $? -ne 0 ]; then
+    exit 1
+fi
+
+exec $PY_CMD scripts/guard/check_scope.py --role "$FILEVISTA_ROLE" --staged
