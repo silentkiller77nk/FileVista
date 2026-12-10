@@ -103,4 +103,39 @@ class FilePreviewRouterTest {
         assertEquals(FileType.PNG, FileType.resolve("image.png", "application/octet-stream"))
         assertEquals(FileType.UNKNOWN, FileType.resolve("no-extension", "application/octet-stream"))
     }
+
+    @Test
+    fun resolvesDisplayNameExtensionWhenMimeIsOctetStreamNullOrUnrelated() {
+        val octetStream = "application/octet-stream"
+
+        assertEquals(PreviewKind.CODE, FilePreviewRouter.route("script.py", octetStream))
+        assertEquals(FileType.PYTHON, FileType.resolve("script.py", octetStream))
+
+        assertEquals(PreviewKind.CODE, FilePreviewRouter.route("Main.kt", octetStream))
+        assertEquals(FileType.KOTLIN, FileType.resolve("Main.kt", octetStream))
+
+        assertEquals(PreviewKind.CODE, FilePreviewRouter.route("index.ts", octetStream))
+        assertEquals(FileType.TYPESCRIPT, FileType.resolve("index.ts", octetStream))
+
+        assertEquals(PreviewKind.CODE, FilePreviewRouter.route("Program.cs", octetStream))
+        assertEquals(FileType.CSHARP, FileType.resolve("Program.cs", octetStream))
+
+        assertEquals(PreviewKind.MARKDOWN, FilePreviewRouter.route("README.md", octetStream))
+        assertEquals(FileType.MD, FileType.resolve("README.md", octetStream))
+
+        assertEquals(PreviewKind.JSON, FilePreviewRouter.route("config.json", octetStream))
+        assertEquals(FileType.JSON, FileType.resolve("config.json", octetStream))
+
+        assertEquals(PreviewKind.PDF, FilePreviewRouter.route("SAMPLE.PDF", null))
+        assertEquals(FileType.PDF, FileType.resolve("SAMPLE.PDF", "text/plain"))
+
+        assertEquals(PreviewKind.DOCX, FilePreviewRouter.route("my.report.final.docx", octetStream))
+        assertEquals(FileType.DOCX, FileType.resolve("my.report.final.docx", "image/png"))
+
+        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("README", octetStream))
+        assertEquals(FileType.UNKNOWN, FileType.resolve("README", octetStream))
+
+        assertEquals(PreviewKind.TEXT, FilePreviewRouter.route("ஆவணம்.txt", octetStream))
+        assertEquals(FileType.TXT, FileType.resolve("ஆவணம்.txt", null))
+    }
 }

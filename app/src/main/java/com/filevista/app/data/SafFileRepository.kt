@@ -44,6 +44,15 @@ class SafFileRepository(
         return ImportResult(imported, inaccessibleCount)
     }
 
+    /**
+     * Resolves metadata for a temporary external VIEW content URI without calling
+     * takePersistableUriPermission.
+     */
+    fun resolveTemporaryDocument(uri: Uri): FileItem? {
+        if (!uri.scheme.equals("content", ignoreCase = true)) return null
+        return queryMetadata(uri)
+    }
+
     fun loadRecentFiles(): List<FileItem> = store.loadRecentFiles()
 
     fun recordOpenedFile(file: FileItem): List<FileItem> = store.recordOpenedFile(file)

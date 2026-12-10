@@ -19,8 +19,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -53,7 +56,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun FileVistaNavHost() {
+fun FileVistaNavHost(
+    initialViewUri: Uri? = null
+) {
     val context = LocalContext.current
     val repository = remember(context) { SafFileRepository(context.applicationContext) }
     val navController = rememberNavController()
@@ -61,6 +66,8 @@ fun FileVistaNavHost() {
     val snackbarHostState = remember { SnackbarHostState() }
     val recentFiles = remember { mutableStateListOf<FileItem>() }
     val favoriteFiles = remember { mutableStateListOf<FileItem>() }
+    var handledInitialView by rememberSaveable { mutableStateOf(false) }
+    var externalPreviewFile by remember { mutableStateOf<FileItem?>(null) }
 
     suspend fun reloadLists() {
         val (recents, favorites) = withContext(Dispatchers.IO) {
@@ -74,6 +81,21 @@ fun FileVistaNavHost() {
 
     LaunchedEffect(repository) {
         reloadLists()
+    }
+
+    LaunchedEffect(initialViewUri) {
+        if (initialViewUri != null && !handledInitialView) {
+            handledInitialView = true
+            val resolved = withContext(Dispatchers.IO) {
+                repository.resolveTemporaryDocument(initialViewUri)
+            }
+            if (resolved != null) {
+                externalPreviewFile = resolved
+            }
+            navController.navigate(Screen.route(Screen.Preview(initialViewUri.toString()))) {
+                launchSingleTop = true
+            }
+        }
     }
 
     val handleDocuments: (List<Uri>, Boolean) -> Unit = { uris, previewFirst ->
@@ -266,6 +288,7 @@ fun FileVistaNavHost() {
                 val uriString = backStackEntry.arguments?.getString("documentUri").orEmpty()
                 val file = recentFiles.firstOrNull { it.uriString == uriString }
                     ?: favoriteFiles.firstOrNull { it.uriString == uriString }
+                    ?: externalPreviewFile?.takeIf { it.uriString == uriString }
                     ?: run {
                         val parsedUri = Uri.parse(uriString)
                         val fallbackName = parsedUri.lastPathSegment?.substringAfterLast('/')

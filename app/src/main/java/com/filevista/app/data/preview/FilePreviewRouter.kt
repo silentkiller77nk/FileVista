@@ -40,7 +40,7 @@ object FilePreviewRouter {
             "csv" -> PreviewKind.CSV
             "html", "htm" -> PreviewKind.HTML
             "xml" -> PreviewKind.XML
-            "log", "js", "css", "py", "java", "kt", "sql" -> PreviewKind.CODE
+            "log", "js", "ts", "css", "py", "pyw", "java", "kt", "sql", "cpp", "c", "h", "hpp", "cs" -> PreviewKind.CODE
             "jpg", "jpeg", "png", "webp", "gif", "bmp" -> PreviewKind.IMAGE
             "svg" -> PreviewKind.SVG
             else -> PreviewKind.UNSUPPORTED
