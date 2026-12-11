@@ -8,7 +8,7 @@
 
 ## Roles & Scope (`FILEVISTA_ROLE`)
 - `builder`: Edits `app/src/main/**` and `PHASE_0_REPORT.md` only.
-- `qa`: Edits `app/src/test/**`, `app/src/androidTest/**`, and `PHASE_0_REPORT.md` only.
+- `qa`: Edits `app/src/test/**`, `app/src/androidTest/**`, `fixtures/**`, `scripts/test/**`, and `PHASE_0_REPORT.md` only.
 - `release`: Edits Gradle/version catalog files, `app/proguard-rules.pro`, and `PHASE_0_REPORT.md` only.
 - `architect`: Edits `PHASE_0_REPORT.md` only.
 - `reviewer`: Read-only (fresh session); zero file edits.

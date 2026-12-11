@@ -24,7 +24,7 @@ ALWAYS_FORBIDDEN_NON_HUMAN = [
 ROLE_ALLOWLISTS = {
     "architect": ["PHASE_0_REPORT.md"],
     "builder": ["app/src/main/**", "PHASE_0_REPORT.md"],
-    "qa": ["app/src/test/**", "app/src/androidTest/**", "PHASE_0_REPORT.md"],
+    "qa": ["app/src/test/**", "app/src/androidTest/**", "fixtures/**", "scripts/test/**", "PHASE_0_REPORT.md"],
     "reviewer": [],
     "release": [
         "build.gradle.kts",
