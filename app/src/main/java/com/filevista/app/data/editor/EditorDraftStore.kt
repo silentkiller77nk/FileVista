@@ -5,6 +5,9 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 
@@ -71,13 +74,51 @@ class EditorDraftStore(
                 output.flush()
                 output.fd.sync()
             }
-            if (!tempFile.renameTo(targetFile)) {
-                deleteQuietly(tempFile)
+            if (!moveReplace(tempFile, targetFile)) {
                 return
             }
             syncDirQuietly()
         } catch (_: Exception) {
             deleteQuietly(tempFile)
+        }
+    }
+
+    private fun moveReplace(source: File, target: File): Boolean {
+        return try {
+            Files.move(
+                source.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE
+            )
+            true
+        } catch (_: AtomicMoveNotSupportedException) {
+            try {
+                Files.move(
+                    source.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+                true
+            } catch (_: Exception) {
+                runCatching { source.delete() }
+                false
+            }
+        } catch (_: UnsupportedOperationException) {
+            try {
+                Files.move(
+                    source.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+                true
+            } catch (_: Exception) {
+                runCatching { source.delete() }
+                false
+            }
+        } catch (_: Exception) {
+            runCatching { source.delete() }
+            false
         }
     }
 

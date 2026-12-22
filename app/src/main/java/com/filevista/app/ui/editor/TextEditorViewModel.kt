@@ -589,7 +589,7 @@ class TextEditorViewModel(
 
     /**
      * Phase 6B-2 (S1-A): surfaces the safe, actionable causes produced by our own
-     * repository layer (>512 KB size limit, non-UTF-8 encoding, unsupported editable
+     * repository layer (>2 MB size limit, non-UTF-8 encoding, unsupported editable
      * type, missing document) instead of swallowing them into a generic message.
      * Only messages emitted by TextEditorRepository are ever passed through; unknown
      * or raw OS/provider IOExceptions keep the generic fallback so provider paths
@@ -603,8 +603,8 @@ class TextEditorViewModel(
             error is FileNotFoundException ->
                 "This file could not be found. It may have been moved or deleted."
             error is IOException -> when {
-                error.message?.contains("512 KB") == true ->
-                    "This file is larger than the 512 KB editor limit."
+                error.message?.contains("2 MB") == true ->
+                    "This file is larger than the 2 MB editor limit."
                 error.message?.contains("not valid UTF-8") == true ->
                     "This file is not valid UTF-8 and cannot be safely edited."
                 error.message?.contains("cannot be edited") == true ->

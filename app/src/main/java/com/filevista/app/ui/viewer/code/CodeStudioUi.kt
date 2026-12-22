@@ -114,7 +114,7 @@ fun CodeStudioUi(
     val infoMessage = remember(content.warning, content.truncated) {
         when {
             !content.warning.isNullOrBlank() -> content.warning
-            content.truncated -> "Large file: showing the first 512 KB."
+            content.truncated -> "Large file: showing the first 2 MB."
             else -> null
         }
     }

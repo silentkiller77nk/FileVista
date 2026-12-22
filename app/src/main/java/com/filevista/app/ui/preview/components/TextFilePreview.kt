@@ -42,7 +42,7 @@ import kotlinx.coroutines.withContext
  *
  * Phase 6B-1 (S0-A / S0-B): the document is split into bounded [TextChunk] slices and drawn
  * through a [LazyColumn], so only the visible viewport is ever measured. Previously the whole
- * 512 KB payload went into a single [Text] inside `SelectionContainer` + `verticalScroll`,
+ * 2 MB payload went into a single [Text] inside `SelectionContainer` + `verticalScroll`,
  * forcing a full-document text layout on the main thread and crashing on back-navigation on
  * 4 GB devices. [TestTags.PREVIEW_TEXT] / [TestTags.PREVIEW_MARKDOWN] stay on the root column.
  */
@@ -53,7 +53,7 @@ fun TextFilePreview(content: PreviewContent.Text, modifier: Modifier = Modifier)
         content.isHtml ||
         content.language.equals("TEXT", ignoreCase = true)
 
-    // Phase 7B/7C: splitting up to 512 KB into lazy chunks is pure CPU work; small
+    // Phase 7B/7C: splitting up to 2 MB into lazy chunks is pure CPU work; small
     // documents are chunked synchronously so the first frame is never blank, while larger
     // documents are chunked off the main thread with a centered progress indicator.
     val syncChunkSet = remember(content.value, isMarkdown) {
@@ -384,7 +384,7 @@ private fun containsSorted(ranges: List<IntRange>, target: Int): Boolean {
  *
  * Phase 6B-1 (S0-A / S0-B): the previous `(?s)` form let `.` span the entire document, so an
  * unclosed block-comment or HTML-comment opener made the lazy dot-star scan run all the way to
- * end-of-buffer at every opening delimiter - quadratic over a 512 KB payload, and the root cause
+ * end-of-buffer at every opening delimiter - quadratic over a 2 MB payload, and the root cause
  * of the preview hang.
  *
  * Two changes make the scan linear:

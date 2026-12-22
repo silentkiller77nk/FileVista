@@ -36,7 +36,7 @@ enum class EditorSaveValidation {
 }
 
 object TextEditorValidation {
-    const val MAX_EDITABLE_BYTES = 512 * 1024
+    const val MAX_EDITABLE_BYTES = 2 * 1024 * 1024
 
     fun validate(fileName: String, text: String): EditorSaveValidation {
         return validate(fileName, text, mimeType = null)

@@ -44,12 +44,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filevista.app.R
+import com.filevista.app.data.editor.TextEditorValidation
 import com.filevista.app.data.model.FileItem
 import com.filevista.app.data.model.FileType
 import com.filevista.app.ui.TestTags
 
-/** Phase 7B: Edit action and Editable badge share the same 512 KB bound. */
-internal const val MAX_EDITABLE_FILE_BYTES = 512L * 1024L
+/** Edit action and Editable badge share the single-source-of-truth 2 MB bound. */
+internal const val MAX_EDITABLE_FILE_BYTES = TextEditorValidation.MAX_EDITABLE_BYTES.toLong()
 
 @Composable
 fun FileCard(
@@ -184,7 +185,7 @@ fun fileIcon(fileType: FileType): ImageVector {
         FileType.DOCX, FileType.PPTX -> Icons.Default.Description
         FileType.TXT, FileType.MD -> Icons.AutoMirrored.Filled.Note
         FileType.CSV, FileType.XLSX -> Icons.Default.TableView
-        FileType.JSON, FileType.XML, FileType.CSS, FileType.LOG, FileType.SQL -> Icons.Default.Code
+        FileType.JSON, FileType.XML, FileType.YAML, FileType.CSS, FileType.LOG, FileType.SQL -> Icons.Default.Code
         FileType.HTML -> Icons.Default.Web
         FileType.KOTLIN, FileType.JAVA, FileType.PYTHON, FileType.JAVASCRIPT,
         FileType.TYPESCRIPT, FileType.CPP, FileType.CSHARP -> Icons.Default.Code

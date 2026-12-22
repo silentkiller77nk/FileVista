@@ -133,7 +133,7 @@
     <string name="preview_zoom_percent">%1$d%%</string>
     <string name="preview_image_unavailable">Image unavailable</string>
     <string name="cd_preview_image">File preview</string>
-    <string name="preview_text_truncated">Preview limited to the first 512 KB.</string>
+    <string name="preview_text_truncated">Preview limited to the first 2 MB.</string>
     <string name="preview_csv_truncated">Table preview limited to 200 rows and 24 columns.</string>
     <string name="preview_xlsx_empty_sheet">This sheet is empty.</string>
     <string name="preview_xlsx_sheets_truncated">Showing first %1$d sheets.</string>
@@ -154,7 +154,7 @@
     <string name="editor_markdown_preview_toggle">Markdown preview</string>
     <string name="editor_placeholder">Start typing…</string>
     <string name="editor_stats">%1$d characters · %2$d lines</string>
-    <string name="editor_too_large">Text exceeds the 512 KB editor limit. Reduce its size before saving.</string>
+    <string name="editor_too_large">Text exceeds the 2 MB editor limit. Reduce its size before saving.</string>
     <string name="editor_replace_title">Replace original file?</string>
     <string name="editor_replace_message">Saving will replace the contents of %1$s. This cannot be undone.</string>
     <string name="editor_replace_confirm">Replace and Save</string>

@@ -315,7 +315,7 @@ class FilePreviewRepository(
     }
 
     /**
-     * Phase 6B-1 (S0-B): HTML is read through the same bounded 512 KB reader as every other
+     * Phase 6B-1 (S0-B): HTML is read through the same bounded 2 MB reader as every other
      * text kind ([MAX_TEXT_BYTES]), so a multi-megabyte document can never be processed in
      * full. Phase 7B: [extractHtmlText] replaces `Html.fromHtml` with a single-pass,
      * regex-free scanner, avoiding SpannableStringBuilder allocation and keeping the output
@@ -541,7 +541,7 @@ class FilePreviewRepository(
         )
         private const val SVG_TAG_OPEN_BYTE = 0x3C // '<'
 
-        private const val MAX_TEXT_BYTES = 512 * 1024
+        private const val MAX_TEXT_BYTES = 2 * 1024 * 1024
 
         /**
          * Phase 6B-1 (S0-B): pretty-printing is opt-in only for JSON up to this size, because
@@ -627,7 +627,7 @@ class FilePreviewRepository(
          * Content inside `script`, `style`, `head` and comments is discarded. Block and break
          * tags emit a newline, all other tags are dropped, and common named/numeric entities
          * are decoded. The scan never revisits source characters, so it stays O(n) over the
-         * already-bounded 512 KB preview payload.
+         * already-bounded 2 MB preview payload.
          */
         internal fun extractHtmlText(source: String): String {
             if (source.isEmpty()) return ""

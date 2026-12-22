@@ -58,7 +58,7 @@ class TextEditorRepository(
             ?: throw IOException("Unable to open this text document.")
         val bounded = input.use { BoundedInputReader.read(it, TextEditorValidation.MAX_EDITABLE_BYTES) }
         if (bounded.truncated) {
-            throw IOException("This file is larger than the 512 KB editor limit.")
+            throw IOException("This file is larger than the 2 MB editor limit.")
         }
         return try {
             TextEditorCodec.decodeUtf8(bounded.bytes)
@@ -85,7 +85,7 @@ class TextEditorRepository(
             throw IOException("This text contains invalid Unicode characters and cannot be saved.", error)
         }
         if (payload.size > TextEditorValidation.MAX_EDITABLE_BYTES) {
-            throw IOException("Text exceeds the 512 KB editor limit.")
+            throw IOException("Text exceeds the 2 MB editor limit.")
         }
 
         withUriLock(uri) {
@@ -381,7 +381,7 @@ class TextEditorRepository(
             contentResolver.openInputStream(uri)?.use { input ->
                 val bounded = BoundedInputReader.read(input, TextEditorValidation.MAX_EDITABLE_BYTES)
                 if (bounded.truncated) {
-                    throw IOException("This file exceeds the 512 KB editor limit and cannot be overwritten safely.")
+                    throw IOException("This file exceeds the 2 MB editor limit and cannot be overwritten safely.")
                 }
                 bounded.bytes
             }
@@ -606,7 +606,7 @@ class TextEditorRepository(
         when (TextEditorValidation.validate(fileName, text, mime)) {
             EditorSaveValidation.VALID -> Unit
             EditorSaveValidation.TOO_LARGE ->
-                throw IOException("Text exceeds the 512 KB editor limit.")
+                throw IOException("Text exceeds the 2 MB editor limit.")
             EditorSaveValidation.UNSUPPORTED_TYPE ->
                 throw IOException("This file type cannot be edited.")
         }

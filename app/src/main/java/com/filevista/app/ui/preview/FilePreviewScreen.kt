@@ -103,7 +103,7 @@ fun FilePreviewScreen(
                 onBack = onBack,
                 backButtonTestTag = TestTags.PREVIEW_BACK_BUTTON,
                 actions = {
-                    // Phase 6B-2 (S1-A): the editor rejects files above 512 KB, so the
+                    // Phase 6B-2 (S1-A): the editor rejects files above 2 MB, so the
                     // Edit action is hidden for larger files (unknown size, e.g. -1 or
                     // 0, keeps Edit available and lets the editor report precisely).
                     if (file.fileType.canEdit && file.sizeBytes <= MAX_EDITABLE_FILE_BYTES) {

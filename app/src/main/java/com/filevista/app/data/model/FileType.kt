@@ -150,6 +150,19 @@ enum class FileType(
         studioCategory = FormatCategory.MARKUP,
         accessTier = AccessTier.PREMIUM
     ),
+    YAML(
+        extension = "yaml",
+        displayName = "YAML",
+        category = FileCategory.CODE,
+        canEdit = true,
+        mimeType = "application/x-yaml",
+        badgeColor = 0xFF6366F1,
+        previewKind = PreviewKind.CODE,
+        aliasExtensions = setOf("yml"),
+        aliasMimeTypes = setOf("application/yaml", "text/yaml", "text/x-yaml"),
+        studioCategory = FormatCategory.CODE,
+        accessTier = AccessTier.PREMIUM
+    ),
     HTML(
         extension = "html",
         displayName = "HTML",
