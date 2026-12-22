@@ -1,7 +1,14 @@
 package com.filevista.app.ui.editor
 
+import android.graphics.Typeface
+import android.util.TypedValue
+import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,10 +20,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.WrapText
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -24,25 +35,32 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -53,12 +71,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.filevista.app.R
 import com.filevista.app.data.editor.EditorSaveValidation
 import com.filevista.app.data.editor.PendingEditorBackup
+import com.filevista.app.data.editor.TextEditorValidation
 import com.filevista.app.data.model.FileItem
 import com.filevista.app.data.model.FileType
+import com.filevista.app.engine.code.CodeLanguage
+import com.filevista.app.engine.code.CodeStudioSchemes
+import com.filevista.app.engine.code.SoraCodeLanguage
 import com.filevista.app.ui.TestTags
+import com.filevista.app.ui.theme.FileVistaTheme
+import io.github.rosemoe.sora.event.ContentChangeEvent
+import io.github.rosemoe.sora.event.SelectionChangeEvent
+import io.github.rosemoe.sora.widget.CodeEditor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,6 +101,11 @@ fun TextEditorScreen(
     var showSaveAsConfirmation by rememberSaveable { mutableStateOf(false) }
     var showDiscardConfirmation by rememberSaveable { mutableStateOf(false) }
     var handledSaveCount by rememberSaveable { mutableIntStateOf(0) }
+    val isAppDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    var useDarkCodeTheme by rememberSaveable(isAppDark) { mutableStateOf(isAppDark) }
+    var wordWrap by rememberSaveable { mutableStateOf(false) }
+    var cursorLine by rememberSaveable { mutableIntStateOf(1) }
+    var cursorCol by rememberSaveable { mutableIntStateOf(1) }
 
     val canSave = state.isLoaded && !state.isSaving &&
         state.editorText.isDirty &&
@@ -230,7 +262,6 @@ fun TextEditorScreen(
                     .fillMaxSize()
                     .padding(padding)
                     .imePadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
                 if (state.file.fileType == FileType.MD) {
                     FilterChip(
@@ -247,7 +278,9 @@ fun TextEditorScreen(
                                 )
                             )
                         },
-                        modifier = Modifier.testTag(TestTags.EDITOR_MARKDOWN_TOGGLE)
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .testTag(TestTags.EDITOR_MARKDOWN_TOGGLE)
                     )
                 }
                 if (state.markdownPreview) {
@@ -256,34 +289,43 @@ fun TextEditorScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
                             .testTag(TestTags.EDITOR_MARKDOWN_PREVIEW)
                     )
                 } else {
-                    OutlinedTextField(
-                        value = state.editorText.text,
-                        onValueChange = viewModel::edit,
+                    val codeLanguage = remember(state.file.fileType) {
+                        CodeLanguage.fromLabel(state.file.fileType.displayName)
+                    }
+                    val useMonospace = state.file.fileType != FileType.TXT &&
+                        state.file.fileType != FileType.MD
+                    SoraEditableCodeView(
+                        source = state.editorText.text,
+                        language = codeLanguage,
+                        editable = !state.isSaving && !state.isRecoveringBackup,
+                        darkScheme = useDarkCodeTheme,
+                        wordWrap = wordWrap,
+                        useMonospace = useMonospace,
+                        onTextChanged = viewModel::edit,
+                        onCursorChanged = { line, col ->
+                            cursorLine = line
+                            cursorCol = col
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .testTag(TestTags.EDITOR_TEXT_FIELD),
-                        enabled = !state.isSaving,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                            fontFamily = if (state.file.fileType == FileType.TXT || state.file.fileType == FileType.MD) {
-                                FontFamily.Default
-                            } else {
-                                FontFamily.Monospace
-                            }
-                        ),
-                        placeholder = { Text(stringResource(R.string.editor_placeholder)) },
-                        supportingText = {
-                            Text(
-                                stringResource(
-                                    R.string.editor_stats,
-                                    state.editorText.characterCount,
-                                    state.editorText.lineCount
-                                )
-                            )
-                        }
+                            .testTag(TestTags.EDITOR_TEXT_FIELD)
+                    )
+                }
+                if (!state.markdownPreview) {
+                    EditorUtilityBar(
+                        wordWrap = wordWrap,
+                        onToggleWordWrap = { wordWrap = !wordWrap },
+                        darkCodeTheme = useDarkCodeTheme,
+                        onToggleTheme = { useDarkCodeTheme = !useDarkCodeTheme },
+                        cursorLine = cursorLine,
+                        cursorCol = cursorCol,
+                        utf8Bytes = state.editorText.utf8ByteCount,
+                        maxBytes = TextEditorValidation.MAX_EDITABLE_BYTES
                     )
                 }
                 state.errorMessage?.let { message ->
@@ -292,7 +334,7 @@ fun TextEditorScreen(
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier
-                            .padding(top = 6.dp)
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
                             .testTag(TestTags.EDITOR_ERROR_TEXT)
                             .semantics { liveRegion = LiveRegionMode.Polite }
                     )
@@ -303,13 +345,14 @@ fun TextEditorScreen(
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier
-                            .padding(top = 6.dp)
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
                             .semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
-                Spacer(Modifier.height(8.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -435,6 +478,7 @@ fun TextEditorScreen(
                 TextButton(
                     onClick = {
                         showDiscardConfirmation = false
+                        viewModel.discardDraft()
                         onBack()
                     },
                     modifier = Modifier.testTag(TestTags.DIALOG_CONFIRM_BUTTON)
@@ -451,6 +495,282 @@ fun TextEditorScreen(
                 }
             }
         )
+    }
+}
+
+private class EditorSyncState(
+    var isProgrammaticUpdate: Boolean = false,
+    var lastAppliedText: String = "",
+    var lastLanguage: CodeLanguage = CodeLanguage.PLAIN,
+    var lastDarkScheme: Boolean = false,
+    var lastWordWrap: Boolean = false,
+    var lastMonospace: Boolean = true
+)
+
+@Composable
+private fun SoraEditableCodeView(
+    source: String,
+    language: CodeLanguage,
+    editable: Boolean,
+    darkScheme: Boolean,
+    wordWrap: Boolean,
+    useMonospace: Boolean,
+    onTextChanged: (String) -> Unit,
+    onCursorChanged: (Int, Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val latestOnTextChanged by rememberUpdatedState(onTextChanged)
+    val latestOnCursorChanged by rememberUpdatedState(onCursorChanged)
+    var editorRef by remember { mutableStateOf<CodeEditor?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            editorRef?.release()
+            editorRef = null
+        }
+    }
+
+    Box(modifier = modifier) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context ->
+                val minSpPx = TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP,
+                    10f,
+                    context.resources.displayMetrics
+                )
+                val maxSpPx = TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP,
+                    22f,
+                    context.resources.displayMetrics
+                )
+                val syncState = EditorSyncState(
+                    isProgrammaticUpdate = true,
+                    lastAppliedText = source,
+                    lastLanguage = language,
+                    lastDarkScheme = darkScheme,
+                    lastWordWrap = wordWrap,
+                    lastMonospace = useMonospace
+                )
+                CodeEditor(context).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    tag = syncState
+                    isEditable = editable
+                    val typeface = if (useMonospace) Typeface.MONOSPACE else Typeface.SANS_SERIF
+                    setTypefaceText(typeface)
+                    setTypefaceLineNumber(Typeface.MONOSPACE)
+                    setTextSize(13f)
+                    setScalable(true)
+                    setScaleTextSizes(minSpPx, maxSpPx)
+                    setLineNumberEnabled(true)
+                    setPinLineNumber(true)
+                    setHighlightCurrentLine(true)
+                    setBlockLineEnabled(true)
+                    setHighlightBracketPair(true)
+                    setTabWidth(4)
+                    setWordwrap(wordWrap)
+                    setColorScheme(
+                        if (darkScheme) {
+                            CodeStudioSchemes.obsidianOneDark()
+                        } else {
+                            CodeStudioSchemes.fileVistaDaylight()
+                        }
+                    )
+                    setEditorLanguage(SoraCodeLanguage(language))
+                    setText(source)
+                    syncState.isProgrammaticUpdate = false
+
+                    subscribeEvent(ContentChangeEvent::class.java) { event, _ ->
+                        val state = tag as? EditorSyncState ?: return@subscribeEvent
+                        if (state.isProgrammaticUpdate ||
+                            event.action == ContentChangeEvent.ACTION_SET_NEW_TEXT
+                        ) {
+                            return@subscribeEvent
+                        }
+                        val updated = text.toString()
+                        state.lastAppliedText = updated
+                        latestOnTextChanged(updated)
+                    }
+                    subscribeEvent(SelectionChangeEvent::class.java) { event, _ ->
+                        latestOnCursorChanged(event.left.line + 1, event.left.column + 1)
+                    }
+                    editorRef = this
+                }
+            },
+            update = { editor ->
+                val syncState = editor.tag as? EditorSyncState ?: EditorSyncState().also { editor.tag = it }
+                if (editor.isEditable != editable) {
+                    editor.isEditable = editable
+                }
+                if (syncState.lastDarkScheme != darkScheme) {
+                    editor.setColorScheme(
+                        if (darkScheme) {
+                            CodeStudioSchemes.obsidianOneDark()
+                        } else {
+                            CodeStudioSchemes.fileVistaDaylight()
+                        }
+                    )
+                    syncState.lastDarkScheme = darkScheme
+                }
+                if (syncState.lastWordWrap != wordWrap) {
+                    editor.setWordwrap(wordWrap)
+                    syncState.lastWordWrap = wordWrap
+                }
+                if (syncState.lastMonospace != useMonospace) {
+                    editor.setTypefaceText(if (useMonospace) Typeface.MONOSPACE else Typeface.SANS_SERIF)
+                    syncState.lastMonospace = useMonospace
+                }
+                if (syncState.lastLanguage != language) {
+                    editor.setEditorLanguage(SoraCodeLanguage(language))
+                    syncState.lastLanguage = language
+                }
+                val currentText = editor.text.toString()
+                if (currentText != source) {
+                    val prevLine = editor.cursor.leftLine
+                    val prevColumn = editor.cursor.leftColumn
+                    syncState.isProgrammaticUpdate = true
+                    try {
+                        editor.setText(source)
+                        val maxLine = (editor.text.lineCount - 1).coerceAtLeast(0)
+                        val targetLine = prevLine.coerceIn(0, maxLine)
+                        val targetCol = prevColumn.coerceIn(0, editor.text.getColumnCount(targetLine))
+                        editor.setSelection(targetLine, targetCol)
+                        syncState.lastAppliedText = source
+                    } finally {
+                        syncState.isProgrammaticUpdate = false
+                    }
+                }
+            },
+            onRelease = { editor ->
+                editor.release()
+                if (editorRef === editor) {
+                    editorRef = null
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun EditorUtilityBar(
+    wordWrap: Boolean,
+    onToggleWordWrap: () -> Unit,
+    darkCodeTheme: Boolean,
+    onToggleTheme: () -> Unit,
+    cursorLine: Int,
+    cursorCol: Int,
+    utf8Bytes: Int,
+    maxBytes: Int
+) {
+    val extendedColors = FileVistaTheme.colors
+    val overLimit = utf8Bytes > maxBytes
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(thickness = 1.dp, color = extendedColors.borderHairline)
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp),
+            color = extendedColors.chromeSurface
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val wrapBg = if (wordWrap) {
+                    extendedColors.primaryAccent.copy(alpha = 0.16f)
+                } else {
+                    Color.Transparent
+                }
+                val wrapBorder = if (wordWrap) {
+                    extendedColors.primaryAccent
+                } else {
+                    extendedColors.borderHairline
+                }
+                val wrapTint = if (wordWrap) {
+                    extendedColors.primaryAccent
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(wrapBg)
+                        .border(1.dp, wrapBorder, RoundedCornerShape(14.dp))
+                        .clickable(onClick = onToggleWordWrap)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.WrapText,
+                        contentDescription = null,
+                        tint = wrapTint,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Wrap",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = wrapTint
+                    )
+                }
+
+                IconButton(
+                    onClick = onToggleTheme,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = if (darkCodeTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
+                        contentDescription = if (darkCodeTheme) {
+                            "Switch to Daylight code theme"
+                        } else {
+                            "Switch to Obsidian Dark code theme"
+                        },
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                Text(
+                    text = "Ln $cursorLine, Col $cursorCol",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                Text(
+                    text = "·",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "${formatByteSize(utf8Bytes)} / ${maxBytes / 1024} KB",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (overLimit) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+private fun formatByteSize(bytes: Int): String {
+    return if (bytes < 1024) {
+        "$bytes B"
+    } else {
+        val kb = bytes / 1024.0
+        String.format("%.1f KB", kb)
     }
 }
 

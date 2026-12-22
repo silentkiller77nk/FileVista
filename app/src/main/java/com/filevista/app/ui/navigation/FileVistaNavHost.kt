@@ -1,8 +1,12 @@
 package com.filevista.app.ui.navigation
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -41,6 +45,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.filevista.app.R
 import com.filevista.app.data.SafFileRepository
+import com.filevista.app.data.editor.EditorDraftStore
 import com.filevista.app.data.editor.EditorRecoveryStore
 import com.filevista.app.data.editor.PendingEditorBackup
 import com.filevista.app.data.editor.TextEditorRepository
@@ -72,6 +77,9 @@ fun FileVistaNavHost(
     val repository = remember(context) { SafFileRepository(context.applicationContext) }
     val recoveryStore = remember(context) {
         EditorRecoveryStore.forAppFilesDir(context.applicationContext.filesDir)
+    }
+    val draftStore = remember(context) {
+        EditorDraftStore.forAppFilesDir(context.applicationContext.filesDir)
     }
     val navController = rememberNavController()
     val coroutineScope = rememberCoroutineScope()
@@ -152,6 +160,7 @@ fun FileVistaNavHost(
 
     LaunchedEffect(Unit) {
         val pending = withContext(Dispatchers.IO) {
+            draftStore.pruneStaleDrafts()
             recoveryStore.listPendingBackups()
         }
         if (pending.isNotEmpty() && !recoveryDialogDismissed) {
@@ -472,24 +481,23 @@ fun FileVistaNavHost(
                     ?: resolveFallbackFile(uriString)
                 val factory = remember(uriString) {
                     // FV-001: attach the app-private recovery store so every save
-                    // durably stages the original bytes before overwriting.
+                    // durably stages the original bytes before overwriting, and
+                    // attach the disk-backed draft store to avoid Binder limits.
                     TextEditorViewModelFactory(
-                        file,
-                        TextEditorRepository(
+                        file = file,
+                        storage = TextEditorRepository(
                             context.applicationContext.contentResolver,
                             recoveryStore = recoveryStore
-                        )
+                        ),
+                        draftStore = draftStore
                     )
                 }
                 val editorViewModel: TextEditorViewModel = viewModel(
                     key = "editor:$uriString",
                     factory = factory
                 )
-                // Save a Copy is text-only. A stable, widely supported MIME
-                // avoids stale per-file contracts and provider-specific MIME
-                // limitations (notably application/json on real devices).
                 val createDocument = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.CreateDocument("text/plain"),
+                    contract = DynamicCreateDocumentContract(),
                     onResult = { uri -> uri?.let { editorViewModel.saveAs(it.toString()) } }
                 )
                 TextEditorScreen(
@@ -497,7 +505,9 @@ fun FileVistaNavHost(
                     onBack = { navController.popBackStack() },
                     onSaveAs = {
                         launchPicker {
-                            createDocument.launch(editorViewModel.state.value.file.name)
+                            val activeFile = editorViewModel.state.value.file
+                            val mimeType = activeFile.fileType.mimeType.ifBlank { "text/plain" }
+                            createDocument.launch(activeFile.name to mimeType)
                         }
                     },
                     onSaved = { savedFile, wasSaveAs ->
@@ -603,6 +613,21 @@ private fun currentScreenIndex(route: String): Int = when {
     route == Screen.route(Screen.Favorites) -> 2
     route == Screen.route(Screen.Profile) -> 3
     else -> 1
+}
+
+private class DynamicCreateDocumentContract :
+    ActivityResultContract<Pair<String, String>, Uri?>() {
+    override fun createIntent(context: Context, input: Pair<String, String>): Intent {
+        val (suggestedName, mimeType) = input
+        return Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(mimeType.ifBlank { "text/plain" })
+            .putExtra(Intent.EXTRA_TITLE, suggestedName)
+    }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? {
+        return intent.takeIf { resultCode == Activity.RESULT_OK }?.data
+    }
 }
 
 private const val ROUTE_PREVIEW_PATTERN = "preview/{documentUri}"

@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
+import com.filevista.app.data.editor.EditorDraftStore
 import com.filevista.app.data.editor.EditorSaveValidation
 import com.filevista.app.data.editor.EditorTextState
 import com.filevista.app.data.editor.PendingEditorBackup
@@ -21,6 +22,7 @@ import java.util.ArrayDeque
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,7 +49,8 @@ data class TextEditorUiState(
 class TextEditorViewModel(
     file: FileItem,
     private val storage: TextEditorStorage,
-    private val savedStateHandle: SavedStateHandle? = null
+    private val savedStateHandle: SavedStateHandle? = null,
+    private val draftStore: EditorDraftStore? = null
 ) : ViewModel() {
     private val _state = MutableStateFlow(TextEditorUiState(file))
     val state: StateFlow<TextEditorUiState> = _state.asStateFlow()
@@ -56,46 +59,59 @@ class TextEditorViewModel(
     private val undoStack = ArrayDeque<TextEditDelta>()
     private val redoStack = ArrayDeque<TextEditDelta>()
     private var loadJob: Job? = null
+    private var draftSaveJob: Job? = null
+    @Volatile
+    private var pendingDraftFlush: Pair<String, String>? = null
 
     init {
-        val restoredText = savedStateHandle?.get<String>(KEY_DRAFT_TEXT)
-        val restoredOriginal = savedStateHandle?.get<String>(KEY_ORIGINAL_TEXT)
         val restoredMarkdownPreview = savedStateHandle?.get<Boolean>(KEY_MARKDOWN_PREVIEW) ?: false
-        if (restoredText != null && restoredOriginal != null) {
-            val restoredEditorState = EditorTextState(originalText = restoredOriginal, text = restoredText)
-            _state.value = _state.value.copy(
-                editorText = restoredEditorState,
-                validation = TextEditorValidation.validate(file.name, restoredText, file.mimeType),
-                isLoading = false,
-                isLoaded = true,
-                markdownPreview = restoredMarkdownPreview && file.fileType == FileType.MD
-            )
-            refreshPendingBackup()
-        } else {
-            load()
+        if (restoredMarkdownPreview && file.fileType == FileType.MD) {
+            _state.value = _state.value.copy(markdownPreview = true)
         }
+        load()
     }
 
     fun load() {
         loadJob?.cancel()
         val file = _state.value.file
+        val restoreMarkdownPreview =
+            (savedStateHandle?.get<Boolean>(KEY_MARKDOWN_PREVIEW) ?: false) &&
+                file.fileType == FileType.MD
         loadJob = viewModelScope.launch {
             _state.value = _state.value.copy(isLoading = true, isLoaded = false, errorMessage = null)
             try {
-                val text = withContext(Dispatchers.IO) {
-                    storage.load(file.uriString, file.name)
+                val (originalText, savedDraft) = withContext(Dispatchers.IO) {
+                    val loadedOriginal = storage.load(file.uriString, file.name)
+                    val diskDraft = draftStore?.readDraft(file.uriString)
+                    loadedOriginal to diskDraft
+                }
+                val hasRestoredDraft = savedDraft != null && savedDraft != originalText
+                if (draftStore != null && savedDraft != null && !hasRestoredDraft) {
+                    withContext(Dispatchers.IO) {
+                        draftStore.clearDraft(file.uriString)
+                    }
                 }
                 synchronized(historyLock) {
                     undoStack.clear()
                     redoStack.clear()
-                    val nextEditorState = EditorTextState(text)
-                    persistDraft(nextEditorState, markdownPreview = false)
+                    val nextEditorState = if (hasRestoredDraft) {
+                        EditorTextState(originalText = originalText, text = savedDraft!!)
+                    } else {
+                        EditorTextState(originalText)
+                    }
+                    savedStateHandle?.set(KEY_HAS_DRAFT, nextEditorState.isDirty)
+                    savedStateHandle?.set(KEY_MARKDOWN_PREVIEW, restoreMarkdownPreview)
                     _state.value = _state.value.copy(
                         editorText = nextEditorState,
-                        validation = TextEditorValidation.validate(file.name, text, file.mimeType),
+                        validation = TextEditorValidation.validate(
+                            file.name,
+                            nextEditorState.text,
+                            file.mimeType
+                        ),
                         isLoading = false,
                         isLoaded = true,
                         errorMessage = null,
+                        markdownPreview = restoreMarkdownPreview,
                         canUndo = false,
                         canRedo = false
                     )
@@ -208,7 +224,7 @@ class TextEditorViewModel(
                     synchronized(historyLock) {
                         val current = _state.value
                         val nextEditorState = EditorTextState(restoredText)
-                        persistDraft(nextEditorState, markdownPreview = false)
+                        clearDraftAsync(current.file.uriString, markdownPreview = false)
                         _state.value = current.copy(
                             editorText = nextEditorState,
                             validation = TextEditorValidation.validate(
@@ -435,8 +451,13 @@ class TextEditorViewModel(
     private fun completeSave(file: FileItem, wasSaveAs: Boolean) {
         synchronized(historyLock) {
             val current = _state.value
+            val previousUri = current.file.uriString
             val nextEditorState = EditorTextState(current.editorText.text)
-            persistDraft(nextEditorState, current.markdownPreview)
+            clearDraftAsync(
+                uriString = previousUri,
+                markdownPreview = current.markdownPreview,
+                secondaryUriToClear = if (wasSaveAs && file.uriString != previousUri) file.uriString else null
+            )
             _state.value = current.copy(
                 file = file,
                 editorText = nextEditorState,
@@ -450,6 +471,15 @@ class TextEditorViewModel(
         }
     }
 
+    /**
+     * Clears any persisted disk draft for the current document (e.g., when the user
+     * confirms discarding unsaved edits).
+     */
+    fun discardDraft() {
+        val uriString = _state.value.file.uriString
+        clearDraftAsync(uriString, markdownPreview = _state.value.markdownPreview)
+    }
+
     private fun failSave(message: String) {
         synchronized(historyLock) {
             _state.value = _state.value.copy(isSaving = false, errorMessage = message)
@@ -460,9 +490,50 @@ class TextEditorViewModel(
     }
 
     private fun persistDraft(editorState: EditorTextState, markdownPreview: Boolean) {
-        savedStateHandle?.set(KEY_DRAFT_TEXT, editorState.text)
-        savedStateHandle?.set(KEY_ORIGINAL_TEXT, editorState.originalText)
+        val uriString = _state.value.file.uriString
         savedStateHandle?.set(KEY_MARKDOWN_PREVIEW, markdownPreview)
+        savedStateHandle?.set(KEY_HAS_DRAFT, editorState.isDirty)
+        val store = draftStore ?: return
+        draftSaveJob?.cancel()
+        val textToSave = editorState.text
+        val isDirty = editorState.isDirty
+        pendingDraftFlush = if (isDirty) uriString to textToSave else null
+        draftSaveJob = viewModelScope.launch(Dispatchers.IO) {
+            if (isDirty) {
+                delay(DRAFT_SAVE_DEBOUNCE_MS)
+                store.saveDraft(uriString, textToSave)
+                pendingDraftFlush = null
+            } else {
+                store.clearDraft(uriString)
+            }
+        }
+    }
+
+    private fun clearDraftAsync(
+        uriString: String,
+        markdownPreview: Boolean,
+        secondaryUriToClear: String? = null
+    ) {
+        draftSaveJob?.cancel()
+        pendingDraftFlush = null
+        savedStateHandle?.set(KEY_MARKDOWN_PREVIEW, markdownPreview)
+        savedStateHandle?.set(KEY_HAS_DRAFT, false)
+        val store = draftStore ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            store.clearDraft(uriString)
+            if (secondaryUriToClear != null) {
+                store.clearDraft(secondaryUriToClear)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        val pending = pendingDraftFlush
+        if (pending != null && draftStore != null) {
+            pendingDraftFlush = null
+            draftStore.saveDraft(pending.first, pending.second)
+        }
+        super.onCleared()
     }
 
     private fun push(stack: ArrayDeque<TextEditDelta>, delta: TextEditDelta) {
@@ -572,8 +643,8 @@ class TextEditorViewModel(
 
     companion object {
         const val MAX_HISTORY_SIZE = 500
-        const val KEY_DRAFT_TEXT = "editor_draft_text"
-        const val KEY_ORIGINAL_TEXT = "editor_original_text"
+        const val DRAFT_SAVE_DEBOUNCE_MS = 250L
+        const val KEY_HAS_DRAFT = "editor_has_draft"
         const val KEY_MARKDOWN_PREVIEW = "editor_markdown_preview"
     }
 }
@@ -581,19 +652,20 @@ class TextEditorViewModel(
 /**
  * Default factory used by the editor screen. Keeps the pre-FV-001 constructor
  * shape (file + storage) and, when the caller supplies creation extras, hands
- * the editor a real SavedStateHandle so drafts and the recovery banner survive
- * configuration changes and process death.
+ * the editor a real SavedStateHandle for lightweight UI flags while disk drafts
+ * live in [draftStore].
  */
 class TextEditorViewModelFactory(
     private val file: FileItem,
-    private val storage: TextEditorStorage
+    private val storage: TextEditorStorage,
+    private val draftStore: EditorDraftStore? = null
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (!modelClass.isAssignableFrom(TextEditorViewModel::class.java)) {
             throw IllegalArgumentException("Unsupported editor ViewModel type: ${modelClass.name}")
         }
         @Suppress("UNCHECKED_CAST")
-        return modelClass.cast(TextEditorViewModel(file, storage))
+        return modelClass.cast(TextEditorViewModel(file, storage, draftStore = draftStore))
     }
 
     override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
@@ -605,7 +677,8 @@ class TextEditorViewModelFactory(
             TextEditorViewModel(
                 file = file,
                 storage = storage,
-                savedStateHandle = extras.createSavedStateHandle()
+                savedStateHandle = extras.createSavedStateHandle(),
+                draftStore = draftStore
             )
         )
     }
