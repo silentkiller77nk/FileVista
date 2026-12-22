@@ -1,0 +1,2 @@
+Latin-1 sample: Café naïve résumé à la carte
+Invalid UTF-8 bytes: ÿþý

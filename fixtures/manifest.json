@@ -1,0 +1,913 @@
+{
+  "version": 1,
+  "editableExtensionsSource": [
+    "txt",
+    "md"
+  ],
+  "fixtures": [
+    {
+      "id": "sample_bmp",
+      "file": "fixtures/small/sample.bmp",
+      "ext": "bmp",
+      "group": "sample",
+      "expectedKind": "IMAGE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "image",
+        "raster"
+      ],
+      "expectedDimensions": {
+        "width": 128,
+        "height": 128
+      }
+    },
+    {
+      "id": "sample_cpp",
+      "file": "fixtures/small/sample.cpp",
+      "ext": "cpp",
+      "group": "sample",
+      "expectedKind": "CODE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "code"
+      ],
+      "expectSnippet": "FileVista Sample C++"
+    },
+    {
+      "id": "sample_cs",
+      "file": "fixtures/small/sample.cs",
+      "ext": "cs",
+      "group": "sample",
+      "expectedKind": "CODE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "code"
+      ],
+      "expectSnippet": "FileVista Sample C#"
+    },
+    {
+      "id": "sample_css",
+      "file": "fixtures/small/sample.css",
+      "ext": "css",
+      "group": "sample",
+      "expectedKind": "CODE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "code"
+      ],
+      "expectSnippet": "FileVista Sample CSS"
+    },
+    {
+      "id": "sample_csv",
+      "file": "fixtures/small/sample.csv",
+      "ext": "csv",
+      "group": "sample",
+      "expectedKind": "CSV",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "table"
+      ],
+      "expectSnippet": "Sample"
+    },
+    {
+      "id": "sample_docx",
+      "file": "fixtures/small/sample.docx",
+      "ext": "docx",
+      "group": "sample",
+      "expectedKind": "DOCX",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "synthetic",
+      "tags": [
+        "ooxml"
+      ],
+      "expectSnippet": "FileVista Sample DOCX"
+    },
+    {
+      "id": "sample_gif",
+      "file": "fixtures/small/sample.gif",
+      "ext": "gif",
+      "group": "sample",
+      "expectedKind": "IMAGE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "image",
+        "raster"
+      ],
+      "expectedDimensions": {
+        "width": 128,
+        "height": 128
+      }
+    },
+    {
+      "id": "sample_htm",
+      "file": "fixtures/small/sample.htm",
+      "ext": "htm",
+      "group": "sample",
+      "expectedKind": "HTML",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "markup"
+      ],
+      "expectSnippet": "FileVista HTM sample"
+    },
+    {
+      "id": "sample_html",
+      "file": "fixtures/small/sample.html",
+      "ext": "html",
+      "group": "sample",
+      "expectedKind": "HTML",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "markup"
+      ],
+      "expectSnippet": "FileVista HTML"
+    },
+    {
+      "id": "sample_java",
+      "file": "fixtures/small/sample.java",
+      "ext": "java",
+      "group": "sample",
+      "expectedKind": "CODE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "code"
+      ],
+      "expectSnippet": "FileVista Sample Java"
+    },
+    {
+      "id": "sample_jpeg",
+      "file": "fixtures/small/sample.jpeg",
+      "ext": "jpeg",
+      "group": "sample",
+      "expectedKind": "IMAGE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "image",
+        "raster"
+      ],
+      "expectedDimensions": {
+        "width": 128,
+        "height": 128
+      }
+    },
+    {
+      "id": "sample_jpg",
+      "file": "fixtures/small/sample.jpg",
+      "ext": "jpg",
+      "group": "sample",
+      "expectedKind": "IMAGE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "image",
+        "raster"
+      ],
+      "expectedDimensions": {
+        "width": 128,
+        "height": 128
+      }
+    },
+    {
+      "id": "sample_js",
+      "file": "fixtures/small/sample.js",
+      "ext": "js",
+      "group": "sample",
+      "expectedKind": "CODE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "code"
+      ],
+      "expectSnippet": "FileVista Sample JS"
+    },
+    {
+      "id": "sample_json",
+      "file": "fixtures/small/sample.json",
+      "ext": "json",
+      "group": "sample",
+      "expectedKind": "JSON",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "data"
+      ],
+      "expectSnippet": "\"app\": \"FileVista\""
+    },
+    {
+      "id": "sample_kt",
+      "file": "fixtures/small/sample.kt",
+      "ext": "kt",
+      "group": "sample",
+      "expectedKind": "CODE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "code"
+      ],
+      "expectSnippet": "FileVista Sample Kotlin"
+    },
+    {
+      "id": "sample_log",
+      "file": "fixtures/small/sample.log",
+      "ext": "log",
+      "group": "sample",
+      "expectedKind": "CODE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "log"
+      ],
+      "expectSnippet": "FileVista started"
+    },
+    {
+      "id": "sample_markdown",
+      "file": "fixtures/small/sample.markdown",
+      "ext": "markdown",
+      "group": "sample",
+      "expectedKind": "MARKDOWN",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "notes",
+        "p1-04-mismatch"
+      ],
+      "expectSnippet": "FileVista Sample (.markdown)"
+    },
+    {
+      "id": "sample_md",
+      "file": "fixtures/small/sample.md",
+      "ext": "md",
+      "group": "sample",
+      "expectedKind": "MARKDOWN",
+      "expectedState": "OK",
+      "editable": true,
+      "source": "generated",
+      "tags": [
+        "notes",
+        "editable"
+      ],
+      "expectSnippet": "FileVista Sample Markdown"
+    },
+    {
+      "id": "sample_pdf",
+      "file": "fixtures/small/sample.pdf",
+      "ext": "pdf",
+      "group": "sample",
+      "expectedKind": "PDF",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "document"
+      ],
+      "expectSnippet": "FileVista Sample PDF"
+    },
+    {
+      "id": "sample_png",
+      "file": "fixtures/small/sample.png",
+      "ext": "png",
+      "group": "sample",
+      "expectedKind": "IMAGE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "image",
+        "raster"
+      ],
+      "expectedDimensions": {
+        "width": 128,
+        "height": 128
+      }
+    },
+    {
+      "id": "sample_pptx",
+      "file": "fixtures/small/sample.pptx",
+      "ext": "pptx",
+      "group": "sample",
+      "expectedKind": "PPTX",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "synthetic",
+      "tags": [
+        "ooxml"
+      ],
+      "expectSnippet": "FileVista Sample PPTX"
+    },
+    {
+      "id": "sample_py",
+      "file": "fixtures/small/sample.py",
+      "ext": "py",
+      "group": "sample",
+      "expectedKind": "CODE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "code"
+      ],
+      "expectSnippet": "FileVista Sample Python"
+    },
+    {
+      "id": "sample_sql",
+      "file": "fixtures/small/sample.sql",
+      "ext": "sql",
+      "group": "sample",
+      "expectedKind": "CODE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "code"
+      ],
+      "expectSnippet": "FileVista Sample SQL"
+    },
+    {
+      "id": "sample_svg",
+      "file": "fixtures/small/sample.svg",
+      "ext": "svg",
+      "group": "sample",
+      "expectedKind": "SVG",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "image",
+        "vector"
+      ],
+      "expectedDimensions": {
+        "width": 240,
+        "height": 120
+      }
+    },
+    {
+      "id": "sample_text",
+      "file": "fixtures/small/sample.text",
+      "ext": "text",
+      "group": "sample",
+      "expectedKind": "TEXT",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "notes",
+        "p1-04-mismatch"
+      ],
+      "expectSnippet": "FileVista Sample (.text)"
+    },
+    {
+      "id": "sample_ts",
+      "file": "fixtures/small/sample.ts",
+      "ext": "ts",
+      "group": "sample",
+      "expectedKind": "CODE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "code"
+      ],
+      "expectSnippet": "FileVista Sample TypeScript"
+    },
+    {
+      "id": "sample_txt",
+      "file": "fixtures/small/sample.txt",
+      "ext": "txt",
+      "group": "sample",
+      "expectedKind": "TEXT",
+      "expectedState": "OK",
+      "editable": true,
+      "source": "generated",
+      "tags": [
+        "notes",
+        "editable"
+      ],
+      "expectSnippet": "FileVista Sample TXT"
+    },
+    {
+      "id": "sample_webp",
+      "file": "fixtures/small/sample.webp",
+      "ext": "webp",
+      "group": "sample",
+      "expectedKind": "IMAGE",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "image",
+        "raster"
+      ],
+      "expectedDimensions": {
+        "width": 128,
+        "height": 128
+      }
+    },
+    {
+      "id": "sample_xlsx",
+      "file": "fixtures/small/sample.xlsx",
+      "ext": "xlsx",
+      "group": "sample",
+      "expectedKind": "XLSX",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "synthetic",
+      "tags": [
+        "ooxml"
+      ],
+      "expectSnippet": "Sheet1"
+    },
+    {
+      "id": "sample_xml",
+      "file": "fixtures/small/sample.xml",
+      "ext": "xml",
+      "group": "sample",
+      "expectedKind": "XML",
+      "expectedState": "OK",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "markup"
+      ],
+      "expectSnippet": "FileVista XML"
+    },
+    {
+      "id": "bad_big_png",
+      "recipe": "big_image_3160x3160_png",
+      "ext": "png",
+      "group": "bad",
+      "expectedKind": "IMAGE",
+      "expectedState": "ERROR",
+      "expectedDimensions": {
+        "width": 3160,
+        "height": 3160
+      },
+      "editable": false,
+      "source": "runtime",
+      "tags": [
+        "bad",
+        "large",
+        "runtime-only"
+      ]
+    },
+    {
+      "id": "bad_big_txt",
+      "recipe": "big_text_1mb_txt",
+      "ext": "txt",
+      "group": "bad",
+      "expectedKind": "TEXT",
+      "expectedState": "OK",
+      "expectSnippet": "FileVista large text stress line",
+      "editable": true,
+      "source": "runtime",
+      "tags": [
+        "bad",
+        "large",
+        "runtime-only"
+      ]
+    },
+    {
+      "id": "bad_corrupt_docx",
+      "file": "fixtures/small/bad/corrupt.docx",
+      "ext": "docx",
+      "group": "bad",
+      "expectedKind": "DOCX",
+      "expectedState": "ERROR",
+      "expectSnippet": "corrupted",
+      "editable": false,
+      "source": "synthetic",
+      "tags": [
+        "bad",
+        "corrupt",
+        "ooxml"
+      ]
+    },
+    {
+      "id": "bad_corrupt_pdf",
+      "file": "fixtures/small/bad/corrupt.pdf",
+      "ext": "pdf",
+      "group": "bad",
+      "expectedKind": "PDF",
+      "expectedState": "ERROR",
+      "expectSnippet": "corrupted",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "bad",
+        "corrupt"
+      ]
+    },
+    {
+      "id": "bad_crlf_txt",
+      "file": "fixtures/small/bad/crlf.txt",
+      "ext": "txt",
+      "group": "bad",
+      "expectedKind": "TEXT",
+      "expectedState": "OK",
+      "expectSnippet": "Line 1 (CRLF)",
+      "editable": true,
+      "source": "generated",
+      "tags": [
+        "bad",
+        "crlf",
+        "editable"
+      ]
+    },
+    {
+      "id": "bad_empty_txt",
+      "file": "fixtures/small/bad/empty.txt",
+      "ext": "txt",
+      "group": "bad",
+      "expectedKind": "TEXT",
+      "expectedState": "ERROR",
+      "expectSnippet": "empty",
+      "editable": true,
+      "source": "generated",
+      "tags": [
+        "bad",
+        "empty"
+      ]
+    },
+    {
+      "id": "bad_encrypted_pdf",
+      "file": "fixtures/small/bad/encrypted.pdf",
+      "ext": "pdf",
+      "group": "bad",
+      "expectedKind": "PDF",
+      "expectedState": "ERROR",
+      "expectSnippet": "encrypted",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "bad",
+        "encrypted"
+      ]
+    },
+    {
+      "id": "bad_huge_pixels_png",
+      "recipe": "huge_pixel_image_png",
+      "ext": "png",
+      "group": "bad",
+      "expectedKind": "IMAGE",
+      "expectedState": "OK",
+      "expectedDimensions": {
+        "width": 16384,
+        "height": 16384
+      },
+      "editable": false,
+      "source": "runtime",
+      "tags": [
+        "bad",
+        "oom-risk",
+        "runtime-only"
+      ]
+    },
+    {
+      "id": "bad_non_utf8_txt",
+      "file": "fixtures/small/bad/non_utf8.txt",
+      "ext": "txt",
+      "group": "bad",
+      "expectedKind": "TEXT",
+      "expectedState": "ERROR",
+      "expectSnippet": "UTF-8",
+      "editable": true,
+      "source": "generated",
+      "tags": [
+        "bad",
+        "encoding"
+      ]
+    },
+    {
+      "id": "bad_tamil_txt",
+      "file": "fixtures/small/bad/tamil.txt",
+      "ext": "txt",
+      "group": "bad",
+      "expectedKind": "TEXT",
+      "expectedState": "OK",
+      "expectSnippet": "தமிழ் ஒரு செம்மொழி",
+      "editable": true,
+      "source": "generated",
+      "tags": [
+        "bad",
+        "unicode",
+        "editable"
+      ]
+    },
+    {
+      "id": "bad_wrong_ext_png",
+      "file": "fixtures/small/bad/wrong_ext.png",
+      "ext": "png",
+      "group": "bad",
+      "expectedKind": "IMAGE",
+      "expectedState": "ERROR",
+      "expectSnippet": "corrupted",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "bad",
+        "mismatch"
+      ]
+    },
+    {
+      "id": "names_uppercase_pdf",
+      "file": "fixtures/small/names/SAMPLE.PDF",
+      "ext": "pdf",
+      "group": "names",
+      "expectedKind": "PDF",
+      "expectedState": "OK",
+      "expectSnippet": "FileVista Uppercase PDF",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "names",
+        "uppercase"
+      ]
+    },
+    {
+      "id": "names_spaces_txt",
+      "file": "fixtures/small/names/my sample notes.txt",
+      "ext": "txt",
+      "group": "names",
+      "expectedKind": "TEXT",
+      "expectedState": "OK",
+      "expectSnippet": "Space-separated filename test",
+      "editable": true,
+      "source": "generated",
+      "tags": [
+        "names",
+        "spaces",
+        "editable"
+      ]
+    },
+    {
+      "id": "names_multidot_docx",
+      "file": "fixtures/small/names/my.report.final.docx",
+      "ext": "docx",
+      "group": "names",
+      "expectedKind": "DOCX",
+      "expectedState": "OK",
+      "expectSnippet": "Multi-dot DOCX test",
+      "editable": false,
+      "source": "synthetic",
+      "tags": [
+        "names",
+        "multi-dot",
+        "ooxml"
+      ]
+    },
+    {
+      "id": "names_no_extension",
+      "file": "fixtures/small/names/no_extension",
+      "ext": "",
+      "group": "names",
+      "expectedKind": "UNSUPPORTED",
+      "expectedState": "UNSUPPORTED",
+      "expectSnippet": "cannot be previewed",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "names",
+        "unsupported",
+        "no-ext"
+      ]
+    },
+    {
+      "id": "names_tamil_txt",
+      "file": "fixtures/small/names/தமிழ்_கோப்பு.txt",
+      "ext": "txt",
+      "group": "names",
+      "expectedKind": "TEXT",
+      "expectedState": "OK",
+      "expectSnippet": "Tamil filename test",
+      "editable": true,
+      "source": "generated",
+      "tags": [
+        "names",
+        "unicode",
+        "editable"
+      ]
+    }
+  ],
+  "unsupportedFixtures": [
+    {
+      "id": "unsup_doc",
+      "file": "fixtures/small/unsupported/sample.doc",
+      "ext": "doc",
+      "group": "unsupported",
+      "expectedKind": "UNSUPPORTED",
+      "expectedState": "UNSUPPORTED",
+      "expectSnippet": "cannot be previewed",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "unsupported"
+      ]
+    },
+    {
+      "id": "unsup_xls",
+      "file": "fixtures/small/unsupported/sample.xls",
+      "ext": "xls",
+      "group": "unsupported",
+      "expectedKind": "UNSUPPORTED",
+      "expectedState": "UNSUPPORTED",
+      "expectSnippet": "cannot be previewed",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "unsupported"
+      ]
+    },
+    {
+      "id": "unsup_ppt",
+      "file": "fixtures/small/unsupported/sample.ppt",
+      "ext": "ppt",
+      "group": "unsupported",
+      "expectedKind": "UNSUPPORTED",
+      "expectedState": "UNSUPPORTED",
+      "expectSnippet": "cannot be previewed",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "unsupported"
+      ]
+    },
+    {
+      "id": "unsup_rtf",
+      "file": "fixtures/small/unsupported/sample.rtf",
+      "ext": "rtf",
+      "group": "unsupported",
+      "expectedKind": "UNSUPPORTED",
+      "expectedState": "UNSUPPORTED",
+      "expectSnippet": "cannot be previewed",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "unsupported"
+      ]
+    },
+    {
+      "id": "unsup_zip",
+      "file": "fixtures/small/unsupported/sample.zip",
+      "ext": "zip",
+      "group": "unsupported",
+      "expectedKind": "UNSUPPORTED",
+      "expectedState": "UNSUPPORTED",
+      "expectSnippet": "cannot be previewed",
+      "editable": false,
+      "source": "generated",
+      "tags": [
+        "unsupported"
+      ]
+    }
+  ],
+  "realFixtures": [
+    {
+      "id": "real_docx",
+      "file": "C:/Users/s0764/Desktop/FileVista-testkit/real/sample.docx",
+      "ext": "docx",
+      "group": "real",
+      "expectedKind": "DOCX",
+      "expectedState": "OK",
+      "expectSnippet": "Real Word document",
+      "editable": false,
+      "source": "real",
+      "status": "BLOCKED",
+      "reason": "Missing directory C:/Users/s0764/Desktop/FileVista-testkit/real/",
+      "tags": [
+        "real",
+        "ooxml",
+        "blocked"
+      ]
+    },
+    {
+      "id": "real_xlsx",
+      "file": "C:/Users/s0764/Desktop/FileVista-testkit/real/sample.xlsx",
+      "ext": "xlsx",
+      "group": "real",
+      "expectedKind": "XLSX",
+      "expectedState": "OK",
+      "expectSnippet": "Real Excel workbook",
+      "editable": false,
+      "source": "real",
+      "status": "BLOCKED",
+      "reason": "Missing directory C:/Users/s0764/Desktop/FileVista-testkit/real/",
+      "tags": [
+        "real",
+        "ooxml",
+        "blocked"
+      ]
+    },
+    {
+      "id": "real_pptx",
+      "file": "C:/Users/s0764/Desktop/FileVista-testkit/real/sample.pptx",
+      "ext": "pptx",
+      "group": "real",
+      "expectedKind": "PPTX",
+      "expectedState": "OK",
+      "expectSnippet": "Real PowerPoint presentation",
+      "editable": false,
+      "source": "real",
+      "status": "BLOCKED",
+      "reason": "Missing directory C:/Users/s0764/Desktop/FileVista-testkit/real/",
+      "tags": [
+        "real",
+        "ooxml",
+        "blocked"
+      ]
+    }
+  ],
+  "runtimeRecipes": [
+    {
+      "id": "recipe_big_image",
+      "recipe": "big_image_3160x3160_png",
+      "ext": "png",
+      "description": "3160x3160 random RGB PNG (~30 MB)",
+      "params": {
+        "width": 3160,
+        "height": 3160,
+        "seed": 42
+      }
+    },
+    {
+      "id": "recipe_huge_pixel_image",
+      "recipe": "huge_pixel_image_png",
+      "ext": "png",
+      "description": "16384x16384 solid-color PNG (high pixel count, small file)",
+      "params": {
+        "width": 16384,
+        "height": 16384
+      }
+    },
+    {
+      "id": "recipe_big_text_1mb",
+      "recipe": "big_text_1mb_txt",
+      "ext": "txt",
+      "description": "1 MB UTF-8 text file (> 512 KB preview/editor cap)",
+      "params": {
+        "targetBytes": 1048576
+      }
+    },
+    {
+      "id": "recipe_zip_bomb",
+      "recipe": "zip_bomb_docx",
+      "ext": "docx",
+      "description": "DOCX with word/document.xml expanding > 32 MB",
+      "params": {
+        "uncompressedBytes": 35651584
+      }
+    },
+    {
+      "id": "recipe_zip_100k_entries",
+      "recipe": "zip_100k_entries_docx",
+      "ext": "docx",
+      "description": "DOCX archive containing 100,000 entries (> 500 cap)",
+      "params": {
+        "entryCount": 100000
+      }
+    },
+    {
+      "id": "recipe_deep_json",
+      "recipe": "deep_nested_json",
+      "ext": "json",
+      "description": "JSON nested > 64 levels deep",
+      "params": {
+        "depth": 128
+      }
+    },
+    {
+      "id": "recipe_50mb_csv",
+      "recipe": "csv_50mb_single_line",
+      "ext": "csv",
+      "description": "50 MB single-line CSV (> 512 KB cap)",
+      "params": {
+        "targetBytes": 52428800
+      }
+    }
+  ]
+}
