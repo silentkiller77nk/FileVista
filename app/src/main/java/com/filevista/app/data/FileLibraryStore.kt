@@ -11,77 +11,85 @@ interface KeyValueStorage {
 class FileLibraryStore(
     private val storage: KeyValueStorage,
     private val maxRecentFiles: Int = DEFAULT_MAX_RECENT_FILES,
-    private val clock: () -> Long = { System.currentTimeMillis() }
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val maxFavoriteFiles: Int = DEFAULT_MAX_FAVORITE_FILES
 ) {
-    fun loadRecentFiles(): List<FileItem> {
-        val favoriteUris = loadFavorites().map { it.uriString }.toSet()
-        return decodeFileList(storage.getString(RECENT_FILES_KEY)).map { item ->
+    private val lock = Any()
+    private var cachedRecentRaw: String? = null
+    private var cachedRecentList: List<FileItem>? = null
+    private var cachedFavoritesRaw: String? = null
+    private var cachedFavoritesList: List<FileItem>? = null
+
+    fun loadRecentFiles(): List<FileItem> = synchronized(lock) {
+        val favoriteUris = readFavoritesLocked().map { it.uriString }.toSet()
+        return readRecentsLocked().map { item ->
             item.copy(isFavorite = item.uriString in favoriteUris)
         }
     }
 
-    fun recordOpenedFiles(files: List<FileItem>): List<FileItem> {
-        if (files.isEmpty()) return loadRecentFiles()
+    fun recordOpenedFiles(files: List<FileItem>): List<FileItem> = synchronized(lock) {
+        if (files.isEmpty()) return@synchronized loadRecentFiles()
         val now = clock()
         val stamped = files.map { file ->
             file.copy(lastOpened = if (file.lastOpened > 0L) file.lastOpened else now)
         }
         val merged = LinkedHashMap<String, FileItem>()
-        (stamped + decodeFileList(storage.getString(RECENT_FILES_KEY))).forEach { file ->
+        (stamped + readRecentsLocked()).forEach { file ->
             merged.putIfAbsent(file.uriString, file)
         }
-        val trimmed = merged.values.take(maxRecentFiles)
-        storage.putString(RECENT_FILES_KEY, encodeFileList(trimmed))
-        updateFavoriteMetadata(stamped)
-        return loadRecentFiles()
+        val trimmed = merged.values.take(maxRecentFiles.coerceAtLeast(0))
+        writeRecentsLocked(trimmed)
+        updateFavoriteMetadataLocked(stamped)
+        return@synchronized loadRecentFiles()
     }
 
-    fun recordOpenedFile(file: FileItem): List<FileItem> {
+    fun recordOpenedFile(file: FileItem): List<FileItem> = synchronized(lock) {
         val updated = file.copy(lastOpened = clock())
-        return recordOpenedFiles(listOf(updated))
+        return@synchronized recordOpenedFiles(listOf(updated))
     }
 
-    fun removeRecentFile(uriString: String): List<FileItem> {
-        val remaining = decodeFileList(storage.getString(RECENT_FILES_KEY))
+    fun removeRecentFile(uriString: String): List<FileItem> = synchronized(lock) {
+        val remaining = readRecentsLocked()
             .filterNot { it.uriString == uriString }
-        storage.putString(RECENT_FILES_KEY, encodeFileList(remaining))
-        return loadRecentFiles()
+        writeRecentsLocked(remaining)
+        return@synchronized loadRecentFiles()
     }
 
-    fun clearRecentFiles(): List<FileItem> {
+    fun clearRecentFiles(): List<FileItem> = synchronized(lock) {
         storage.putString(RECENT_FILES_KEY, null)
-        return emptyList()
+        cachedRecentRaw = null
+        cachedRecentList = emptyList()
+        return@synchronized emptyList()
     }
 
-    fun loadFavorites(): List<FileItem> {
-        return decodeFileList(storage.getString(FAVORITE_FILES_KEY))
-            .map { it.copy(isFavorite = true) }
+    fun loadFavorites(): List<FileItem> = synchronized(lock) {
+        return readFavoritesLocked().map { it.copy(isFavorite = true) }
     }
 
-    fun isFavorite(uriString: String): Boolean {
-        return decodeFileList(storage.getString(FAVORITE_FILES_KEY))
-            .any { it.uriString == uriString }
+    fun isFavorite(uriString: String): Boolean = synchronized(lock) {
+        return readFavoritesLocked().any { it.uriString == uriString }
     }
 
-    fun addFavorite(file: FileItem): List<FileItem> {
-        val existing = decodeFileList(storage.getString(FAVORITE_FILES_KEY))
+    fun addFavorite(file: FileItem): List<FileItem> = synchronized(lock) {
+        val existing = readFavoritesLocked()
         val merged = LinkedHashMap<String, FileItem>()
         val target = file.copy(isFavorite = true)
         merged[target.uriString] = target
         existing.forEach { merged.putIfAbsent(it.uriString, it.copy(isFavorite = true)) }
-        storage.putString(FAVORITE_FILES_KEY, encodeFileList(merged.values.toList()))
-        return loadFavorites()
+        val trimmed = merged.values.take(maxFavoriteFiles.coerceAtLeast(0))
+        writeFavoritesLocked(trimmed)
+        return@synchronized loadFavorites()
     }
 
-    fun removeFavorite(uriString: String): List<FileItem> {
-        val remaining = decodeFileList(storage.getString(FAVORITE_FILES_KEY))
+    fun removeFavorite(uriString: String): List<FileItem> = synchronized(lock) {
+        val remaining = readFavoritesLocked()
             .filterNot { it.uriString == uriString }
-        storage.putString(FAVORITE_FILES_KEY, encodeFileList(remaining))
-        return loadFavorites()
+        writeFavoritesLocked(remaining)
+        return@synchronized loadFavorites()
     }
 
-    fun toggleFavorite(file: FileItem): Boolean {
-        return if (isFavorite(file.uriString)) {
+    fun toggleFavorite(file: FileItem): Boolean = synchronized(lock) {
+        return@synchronized if (isFavorite(file.uriString)) {
             removeFavorite(file.uriString)
             false
         } else {
@@ -90,8 +98,60 @@ class FileLibraryStore(
         }
     }
 
-    private fun updateFavoriteMetadata(updatedFiles: List<FileItem>) {
-        val existing = decodeFileList(storage.getString(FAVORITE_FILES_KEY))
+    fun clearFavorites(): List<FileItem> = synchronized(lock) {
+        storage.putString(FAVORITE_FILES_KEY, null)
+        cachedFavoritesRaw = null
+        cachedFavoritesList = emptyList()
+        return@synchronized emptyList()
+    }
+
+    fun clearAll() = synchronized(lock) {
+        storage.putString(RECENT_FILES_KEY, null)
+        storage.putString(FAVORITE_FILES_KEY, null)
+        cachedRecentRaw = null
+        cachedRecentList = emptyList()
+        cachedFavoritesRaw = null
+        cachedFavoritesList = emptyList()
+    }
+
+    private fun readRecentsLocked(): List<FileItem> {
+        val raw = storage.getString(RECENT_FILES_KEY)
+        if (cachedRecentList != null && raw == cachedRecentRaw) {
+            return cachedRecentList!!
+        }
+        val decoded = decodeFileList(raw)
+        cachedRecentRaw = raw
+        cachedRecentList = decoded
+        return decoded
+    }
+
+    private fun readFavoritesLocked(): List<FileItem> {
+        val raw = storage.getString(FAVORITE_FILES_KEY)
+        if (cachedFavoritesList != null && raw == cachedFavoritesRaw) {
+            return cachedFavoritesList!!
+        }
+        val decoded = decodeFileList(raw)
+        cachedFavoritesRaw = raw
+        cachedFavoritesList = decoded
+        return decoded
+    }
+
+    private fun writeRecentsLocked(files: List<FileItem>) {
+        val encoded = encodeFileList(files)
+        storage.putString(RECENT_FILES_KEY, encoded)
+        cachedRecentRaw = encoded
+        cachedRecentList = files
+    }
+
+    private fun writeFavoritesLocked(files: List<FileItem>) {
+        val encoded = encodeFileList(files)
+        storage.putString(FAVORITE_FILES_KEY, encoded)
+        cachedFavoritesRaw = encoded
+        cachedFavoritesList = files
+    }
+
+    private fun updateFavoriteMetadataLocked(updatedFiles: List<FileItem>) {
+        val existing = readFavoritesLocked()
         if (existing.isEmpty()) return
         val byUri = updatedFiles.associateBy { it.uriString }
         var changed = false
@@ -105,7 +165,7 @@ class FileLibraryStore(
             }
         }
         if (changed) {
-            storage.putString(FAVORITE_FILES_KEY, encodeFileList(refreshed))
+            writeFavoritesLocked(refreshed)
         }
     }
 
@@ -128,52 +188,105 @@ class FileLibraryStore(
 
     private fun decodeFileList(encoded: String?): List<FileItem> {
         val trimmed = encoded?.trim().orEmpty()
-        if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return emptyList()
+        if (!trimmed.startsWith("[")) return emptyList()
         val items = mutableListOf<FileItem>()
         var index = 1
-        while (index < trimmed.length - 1) {
-            while (index < trimmed.length - 1 && (trimmed[index].isWhitespace() || trimmed[index] == ',')) {
+        while (index < trimmed.length) {
+            while (index < trimmed.length && (trimmed[index].isWhitespace() || trimmed[index] == ',')) {
                 index++
             }
-            if (index >= trimmed.length - 1) break
-            if (trimmed[index] != '{') return emptyList()
-            val objEnd = findObjectEnd(trimmed, index) ?: return emptyList()
-            val fields = parseFlatObject(trimmed.substring(index + 1, objEnd))
-            val uri = fields["uri"].orEmpty()
-            val name = fields["name"].orEmpty()
-            if (uri.isNotBlank() && name.isNotBlank()) {
-                val mimeType = fields["mime"]?.takeIf { it.isNotBlank() }
-                items.add(
-                    FileItem(
-                        id = uri,
-                        name = name,
-                        uriString = uri,
-                        fileType = FileType.resolve(name, mimeType),
-                        sizeBytes = fields["size"]?.toLongOrNull() ?: -1L,
-                        lastModified = fields["modified"]?.toLongOrNull() ?: 0L,
-                        lastOpened = fields["opened"]?.toLongOrNull() ?: 0L,
-                        mimeType = mimeType
+            if (index >= trimmed.length || trimmed[index] == ']') break
+            if (trimmed[index] == '{') {
+                val objEnd = findBalancedEnd(trimmed, index, '{', '}') ?: break
+                val fields = parseFlatObject(trimmed.substring(index + 1, objEnd))
+                val uri = fields["uri"].orEmpty()
+                val name = fields["name"].orEmpty()
+                if (uri.isNotBlank() && name.isNotBlank()) {
+                    val mimeType = fields["mime"]?.takeIf { it.isNotBlank() }
+                    items.add(
+                        FileItem(
+                            id = uri,
+                            name = name,
+                            uriString = uri,
+                            fileType = FileType.resolve(name, mimeType),
+                            sizeBytes = fields["size"]?.toLongOrNull() ?: -1L,
+                            lastModified = fields["modified"]?.toLongOrNull() ?: 0L,
+                            lastOpened = fields["opened"]?.toLongOrNull() ?: 0L,
+                            mimeType = mimeType
+                        )
                     )
-                )
+                }
+                index = objEnd + 1
+            } else {
+                index = skipCorruptElement(trimmed, index) ?: break
             }
-            index = objEnd + 1
         }
         return items
     }
 
-    private fun findObjectEnd(source: String, start: Int): Int? {
+    private fun skipCorruptElement(source: String, start: Int): Int? {
+        return when (source[start]) {
+            '"' -> readJsonString(source, start)?.second
+            '[' -> findBalancedEnd(source, start, '[', ']')?.plus(1)
+            else -> {
+                var i = start
+                while (i < source.length && source[i] != ',' && source[i] != ']') {
+                    if (source[i] == '{') {
+                        val end = findBalancedEnd(source, i, '{', '}') ?: return null
+                        i = end + 1
+                    } else if (source[i] == '[') {
+                        val end = findBalancedEnd(source, i, '[', ']') ?: return null
+                        i = end + 1
+                    } else if (source[i] == '"') {
+                        i = readJsonString(source, i)?.second ?: return null
+                    } else {
+                        i++
+                    }
+                }
+                i
+            }
+        }
+    }
+
+    private fun findBalancedEnd(
+        source: String,
+        start: Int,
+        openChar: Char,
+        closeChar: Char
+    ): Int? {
+        var depth = 0
         var inString = false
         var escaped = false
-        for (i in start + 1 until source.length) {
+        for (i in start until source.length) {
             val ch = source[i]
             if (inString) {
-                if (escaped) escaped = false
-                else if (ch == '\\') escaped = true
-                else if (ch == '"') inString = false
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    inString = false
+                }
             } else {
                 when (ch) {
                     '"' -> inString = true
-                    '}' -> return i
+                    openChar -> {
+                        depth++
+                        if (depth > MAX_JSON_DEPTH) return null
+                    }
+                    closeChar -> {
+                        depth--
+                        if (depth < 0) return null
+                        if (depth == 0) return i
+                    }
+                    '{', '[' -> {
+                        depth++
+                        if (depth > MAX_JSON_DEPTH) return null
+                    }
+                    '}', ']' -> {
+                        depth--
+                        if (depth < 0) return null
+                    }
                 }
             }
         }
@@ -193,14 +306,25 @@ class FileLibraryStore(
             i++
             while (i < body.length && body[i].isWhitespace()) i++
             if (i >= body.length) break
-            if (body[i] == '"') {
-                val (value, afterVal) = readJsonString(body, i) ?: break
-                result[key] = value
-                i = afterVal
-            } else {
-                val startNum = i
-                while (i < body.length && body[i] != ',' && !body[i].isWhitespace()) i++
-                result[key] = body.substring(startNum, i)
+            when (body[i]) {
+                '"' -> {
+                    val (value, afterVal) = readJsonString(body, i) ?: break
+                    result[key] = value
+                    i = afterVal
+                }
+                '{' -> {
+                    val nestedEnd = findBalancedEnd(body, i, '{', '}') ?: break
+                    i = nestedEnd + 1
+                }
+                '[' -> {
+                    val nestedEnd = findBalancedEnd(body, i, '[', ']') ?: break
+                    i = nestedEnd + 1
+                }
+                else -> {
+                    val startNum = i
+                    while (i < body.length && body[i] != ',' && !body[i].isWhitespace()) i++
+                    result[key] = body.substring(startNum, i)
+                }
             }
         }
         return result
@@ -212,22 +336,52 @@ class FileLibraryStore(
         while (i < source.length) {
             val ch = source[i]
             if (ch == '"') return sb.toString() to (i + 1)
-            if (ch == '\\' && i + 1 < source.length) {
+            if (ch == '\\') {
+                if (i + 1 >= source.length) return null
                 when (val next = source[i + 1]) {
-                    '"', '\\', '/' -> sb.append(next)
-                    'n' -> sb.append('\n')
-                    'r' -> sb.append('\r')
-                    't' -> sb.append('\t')
-                    'u' -> if (i + 5 < source.length) {
-                        val code = source.substring(i + 2, i + 6).toIntOrNull(16)
-                        if (code != null) {
-                            sb.append(code.toChar())
-                            i += 4
+                    '"', '\\', '/' -> {
+                        sb.append(next)
+                        i += 2
+                    }
+                    'b' -> {
+                        sb.append('\b')
+                        i += 2
+                    }
+                    'f' -> {
+                        sb.append('\u000C')
+                        i += 2
+                    }
+                    'n' -> {
+                        sb.append('\n')
+                        i += 2
+                    }
+                    'r' -> {
+                        sb.append('\r')
+                        i += 2
+                    }
+                    't' -> {
+                        sb.append('\t')
+                        i += 2
+                    }
+                    'u' -> {
+                        if (i + 5 < source.length) {
+                            val code = source.substring(i + 2, i + 6).toIntOrNull(16)
+                            if (code != null) {
+                                sb.append(code.toChar())
+                                i += 6
+                            } else {
+                                sb.append("\\u")
+                                i += 2
+                            }
+                        } else {
+                            return null
                         }
                     }
-                    else -> sb.append(next)
+                    else -> {
+                        sb.append(next)
+                        i += 2
+                    }
                 }
-                i += 2
             } else {
                 sb.append(ch)
                 i++
@@ -242,10 +396,16 @@ class FileLibraryStore(
             when (ch) {
                 '\\' -> sb.append("\\\\")
                 '"' -> sb.append("\\\"")
+                '\b' -> sb.append("\\b")
+                '\u000C' -> sb.append("\\f")
                 '\n' -> sb.append("\\n")
                 '\r' -> sb.append("\\r")
                 '\t' -> sb.append("\\t")
-                else -> sb.append(ch)
+                else -> if (ch.code < 0x20) {
+                    sb.append("\\u").append(ch.code.toString(16).padStart(4, '0'))
+                } else {
+                    sb.append(ch)
+                }
             }
         }
         return sb.toString()
@@ -255,5 +415,7 @@ class FileLibraryStore(
         const val RECENT_FILES_KEY = "recent_files"
         const val FAVORITE_FILES_KEY = "favorite_files"
         const val DEFAULT_MAX_RECENT_FILES = 50
+        const val DEFAULT_MAX_FAVORITE_FILES = 100
+        private const val MAX_JSON_DEPTH = 64
     }
 }

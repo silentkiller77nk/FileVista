@@ -35,13 +35,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.filevista.app.R
 import com.filevista.app.data.model.FileItem
 import com.filevista.app.data.model.FileType
-import com.filevista.app.ui.theme.FileVistaPurple
+import com.filevista.app.ui.TestTags
+
+/** Phase 7B: Edit action and Editable badge share the same 512 KB bound. */
+internal const val MAX_EDITABLE_FILE_BYTES = 512L * 1024L
 
 @Composable
 fun FileCard(
@@ -51,16 +59,23 @@ fun FileCard(
     showEditBadge: Boolean = true,
     onToggleFavorite: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
-    removeContentDescription: String = "Remove"
+    removeContentDescription: String? = null
 ) {
     val extension = file.name.substringAfterLast('.', "").takeIf { it.isNotBlank() }
         ?.uppercase() ?: file.fileType.displayName
-    val dateText = if (file.lastOpened > 0L) "Opened ${file.formattedLastOpened}" else file.formattedDate
+    val dateText = if (file.lastOpened > 0L) {
+        stringResource(R.string.opened_prefix, file.formattedLastOpened)
+    } else {
+        file.formattedDate
+    }
+    val badgeBg = Color(file.fileType.badgeColor)
+    val badgeIconTint = if (badgeBg.luminance() > 0.45f) Color(0xFF111827) else Color.White
 
     ElevatedCard(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .testTag(TestTags.fileCard(file.name))
+            .clickable(role = Role.Button, onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.elevatedCardColors(
             containerColor = MaterialTheme.colorScheme.surface
@@ -77,15 +92,15 @@ fun FileCard(
                 modifier = Modifier
                     .size(46.dp)
                     .background(
-                        color = Color(file.fileType.badgeColor),
+                        color = badgeBg,
                         shape = RoundedCornerShape(12.dp)
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = fileIcon(file.fileType),
-                    contentDescription = file.fileType.displayName,
-                    tint = Color.White,
+                    contentDescription = null,
+                    tint = badgeIconTint,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -98,7 +113,7 @@ fun FileCard(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(3.dp))
@@ -109,16 +124,16 @@ fun FileCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (file.fileType.canEdit && showEditBadge) {
+                if (file.fileType.canEdit && file.sizeBytes <= MAX_EDITABLE_FILE_BYTES && showEditBadge) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = FileVistaPurple.copy(alpha = 0.12f)
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                     ) {
                         Text(
-                            text = "Editable",
+                            text = stringResource(R.string.badge_editable),
                             style = MaterialTheme.typography.labelSmall.copy(
-                                color = FileVistaPurple,
+                                color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold
                             ),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -128,20 +143,32 @@ fun FileCard(
             }
 
             if (onToggleFavorite != null) {
-                IconButton(onClick = onToggleFavorite) {
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.testTag(TestTags.fileCardFavorite(file.name))
+                ) {
                     Icon(
                         imageVector = if (file.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = if (file.isFavorite) "Remove from favorites" else "Add to favorites",
-                        tint = if (file.isFavorite) FileVistaPurple else MaterialTheme.colorScheme.onSurfaceVariant
+                        contentDescription = stringResource(
+                            if (file.isFavorite) R.string.cd_remove_favorite else R.string.cd_add_favorite
+                        ),
+                        tint = if (file.isFavorite) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                 }
             }
 
             if (onRemove != null) {
-                IconButton(onClick = onRemove) {
+                IconButton(
+                    onClick = onRemove,
+                    modifier = Modifier.testTag(TestTags.fileCardRemove(file.name))
+                ) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = removeContentDescription,
+                        contentDescription = removeContentDescription ?: stringResource(R.string.action_remove),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
@@ -154,14 +181,13 @@ fun FileCard(
 fun fileIcon(fileType: FileType): ImageVector {
     return when (fileType) {
         FileType.PDF -> Icons.Default.PictureAsPdf
-        FileType.DOCX, FileType.DOC, FileType.PPTX, FileType.RTF -> Icons.Default.Description
+        FileType.DOCX, FileType.PPTX -> Icons.Default.Description
         FileType.TXT, FileType.MD -> Icons.AutoMirrored.Filled.Note
-        FileType.CSV, FileType.XLSX, FileType.XLS -> Icons.Default.TableView
+        FileType.CSV, FileType.XLSX -> Icons.Default.TableView
         FileType.JSON, FileType.XML, FileType.CSS, FileType.LOG, FileType.SQL -> Icons.Default.Code
         FileType.HTML -> Icons.Default.Web
         FileType.KOTLIN, FileType.JAVA, FileType.PYTHON, FileType.JAVASCRIPT,
-        FileType.TYPESCRIPT, FileType.CPP, FileType.CSHARP ->
-            Icons.Default.Code
+        FileType.TYPESCRIPT, FileType.CPP, FileType.CSHARP -> Icons.Default.Code
         FileType.PNG, FileType.JPG, FileType.JPEG, FileType.WEBP, FileType.GIF, FileType.BMP,
         FileType.SVG -> Icons.Default.Image
         FileType.UNKNOWN -> Icons.AutoMirrored.Filled.InsertDriveFile

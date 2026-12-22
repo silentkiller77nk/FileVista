@@ -14,10 +14,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
 import com.filevista.app.R
-import com.filevista.app.ui.theme.FileVistaPurple
+import com.filevista.app.ui.TestTags
 
 @Composable
 fun BottomNav(
@@ -26,39 +27,43 @@ fun BottomNav(
     modifier: Modifier = Modifier
 ) {
     val tabs = listOf(
-        BottomNavTab(R.string.nav_home, Icons.Default.Home),
-        BottomNavTab(R.string.nav_files, Icons.Default.Folder),
-        BottomNavTab(R.string.nav_favorites, Icons.Default.Favorite),
-        BottomNavTab(R.string.nav_profile, Icons.Default.Person)
+        BottomNavTab(R.string.nav_home, Icons.Default.Home, TestTags.NAV_HOME),
+        BottomNavTab(R.string.nav_files, Icons.Default.Folder, TestTags.NAV_FILES),
+        BottomNavTab(R.string.nav_favorites, Icons.Default.Favorite, TestTags.NAV_FAVORITES),
+        BottomNavTab(R.string.nav_profile, Icons.Default.Person, TestTags.NAV_PROFILE)
     )
 
     NavigationBar(
-        modifier = modifier,
+        modifier = modifier.testTag(TestTags.BOTTOM_NAV),
         containerColor = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         tabs.forEachIndexed { index, tab ->
             val selected = selectedIndex == index
+            val labelText = stringResource(tab.labelRes)
             NavigationBarItem(
                 selected = selected,
                 onClick = { onTabSelected(index) },
+                modifier = Modifier.testTag(tab.testTag),
                 icon = {
                     Icon(
                         imageVector = tab.icon,
-                        contentDescription = stringResource(tab.labelRes)
+                        contentDescription = null
                     )
                 },
                 label = {
                     Text(
-                        text = stringResource(tab.labelRes),
-                        fontSize = 10.sp
+                        text = labelText,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 alwaysShowLabel = true,
                 colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = FileVistaPurple,
-                    selectedTextColor = FileVistaPurple,
-                    indicatorColor = FileVistaPurple.copy(alpha = 0.12f),
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -69,5 +74,6 @@ fun BottomNav(
 
 private data class BottomNavTab(
     val labelRes: Int,
-    val icon: ImageVector
+    val icon: ImageVector,
+    val testTag: String
 )

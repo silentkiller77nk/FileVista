@@ -10,15 +10,22 @@
 
     <!-- Home Screen -->
     <string name="hero_title">Offline File Hub</string>
-    <string name="hero_subtitle">Safe, secure, and fast document viewer</string>
     <string name="btn_open_file">Open File</string>
     <string name="btn_browse_folder">Browse</string>
     <string name="search_hint">Search documents, code, notes…</string>
+    <string name="cd_search_files">Search recent files</string>
+    <string name="cd_clear_search">Clear search</string>
     <string name="section_categories">Categories</string>
+    <string name="categories_subtitle">Filter by type</string>
     <string name="section_recent_files">Recent Files</string>
+    <string name="section_search_results">Matching Recent Files</string>
     <string name="see_all">See All</string>
+    <string name="btn_clear">Clear</string>
     <string name="no_recent_files">No recent files found</string>
     <string name="no_recent_files_desc">Open any document using Storage Access Framework to view it offline.</string>
+    <string name="no_search_results">No matching recent files</string>
+    <string name="no_search_results_desc">Try another keyword or browse all saved files.</string>
+    <string name="btn_search_in_files">Browse all files</string>
 
     <!-- Categories -->
     <string name="cat_all">All</string>
@@ -31,4 +38,148 @@
     <!-- Privacy & Status -->
     <string name="offline_badge">100% Offline</string>
     <string name="local_first_desc">Your files never leave this device. No tracking, no cloud, no ads.</string>
+
+    <!-- Common Actions & Dialogs -->
+    <string name="action_back">Back</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_done">Done</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_remove">Remove</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_save">Save</string>
+    <string name="action_save_copy">Save a Copy</string>
+    <string name="cd_add_favorite">Add to favorites</string>
+    <string name="cd_remove_favorite">Remove from favorites</string>
+    <string name="cd_remove_recent">Remove from recent</string>
+    <string name="badge_editable">Editable</string>
+    <string name="opened_prefix">Opened %1$s</string>
+    <string name="unknown_extension">Unknown</string>
+    <string name="default_document_name">Document</string>
+
+    <!-- Clear Recent Dialog -->
+    <string name="dialog_clear_recents_title">Clear recent files?</string>
+    <string name="dialog_clear_recents_message">This clears your recent files list in FileVista. Your original files on the device are not deleted.</string>
+
+    <!-- Files Screen -->
+    <string name="files_title">Your files</string>
+    <string name="files_saved_count_one">%1$d saved locally</string>
+    <string name="files_saved_count_other">%1$d saved locally</string>
+    <string name="files_add">Add files</string>
+    <string name="cd_clear_recents">Clear recent files</string>
+    <string name="files_search_placeholder">Search file names</string>
+    <string name="files_count_one">%1$d file</string>
+    <string name="files_count_other">%1$d files</string>
+    <string name="files_sort_by">Sort by</string>
+    <string name="files_sort_summary">Sort by %1$s</string>
+    <string name="files_sort_name">Name</string>
+    <string name="files_sort_type">Type</string>
+    <string name="files_sort_modified">Modified</string>
+    <string name="files_empty_title">No files yet</string>
+    <string name="files_empty_desc">Choose files from your device. They stay on this device.</string>
+    <string name="files_no_match_title">No matching files</string>
+    <string name="files_no_match_desc">Try another search or file category.</string>
+    <string name="files_choose">Choose files</string>
+    <string name="files_clear_filters">Clear filters</string>
+
+    <!-- File Details Dialog -->
+    <string name="details_type">Type</string>
+    <string name="details_size">Size</string>
+    <string name="details_modified">Modified</string>
+    <string name="details_unsupported">This file type is not supported for viewing.</string>
+    <string name="details_editable">You can edit this file or use Save a Copy in the editor to create a new file.</string>
+    <string name="details_readonly">This format is viewed read-only. The original file is not modified.</string>
+
+    <!-- Favorites Screen -->
+    <string name="favorites_title">Favorites</string>
+    <string name="favorites_pinned_one">%1$d file pinned</string>
+    <string name="favorites_pinned_other">%1$d files pinned</string>
+    <string name="favorites_empty_title">No favorites yet</string>
+    <string name="favorites_empty_desc">Tap the heart icon on any recent file or document preview to keep it handy here.</string>
+    <string name="favorites_browse">Browse files</string>
+
+    <!-- Profile Screen -->
+    <string name="profile_title">Local Hub</string>
+    <string name="profile_subtitle">Offline storage &amp; privacy</string>
+    <string name="profile_stat_recents">Recent Files</string>
+    <string name="profile_stat_favorites">Favorites</string>
+    <string name="profile_offline_title">100% Offline &amp; Private</string>
+    <string name="profile_offline_desc">FileVista uses Android\'s Storage Access Framework (SAF). Only lightweight file references and metadata are saved locally—no cloud, no tracking, and no Internet permission.</string>
+    <string name="profile_theme_title">Appearance</string>
+    <string name="profile_theme_desc">Choose how FileVista adapts to light or dark mode.</string>
+    <string name="profile_theme_system">System</string>
+    <string name="profile_theme_light">Light</string>
+    <string name="profile_theme_dark">Dark</string>
+    <string name="profile_history_title">Library Management</string>
+    <string name="profile_history_desc">Clearing history or favorites only removes saved references inside FileVista. Your original files on the device are never deleted.</string>
+    <string name="profile_clear_recents">Clear recent files</string>
+    <string name="profile_clear_favorites">Clear favorites</string>
+    <string name="profile_wipe_all">Wipe all local library data</string>
+    <string name="dialog_clear_favorites_title">Clear all favorites?</string>
+    <string name="dialog_clear_favorites_message">This removes all pinned favorites inside FileVista. Your original files on the device are not deleted.</string>
+    <string name="dialog_wipe_all_title">Wipe all local library data?</string>
+    <string name="dialog_wipe_all_message">This clears both recent files and favorites stored by FileVista. Your original files on the device will not be affected.</string>
+    <string name="action_wipe">Wipe All</string>
+
+    <!-- Preview Screen & Components -->
+    <string name="cd_file_info">File information</string>
+    <string name="preview_loading">Loading preview…</string>
+    <string name="preview_animated_note">Animated image shown as a static frame.</string>
+    <string name="preview_pdf_page">Page %1$d of %2$d</string>
+    <string name="cd_prev_page">Previous page</string>
+    <string name="cd_next_page">Next page</string>
+    <string name="cd_zoom_out">Zoom out</string>
+    <string name="cd_zoom_in">Zoom in</string>
+    <string name="preview_zoom_percent">%1$d%%</string>
+    <string name="preview_image_unavailable">Image unavailable</string>
+    <string name="cd_preview_image">File preview</string>
+    <string name="preview_text_truncated">Preview limited to the first 512 KB.</string>
+    <string name="preview_csv_truncated">Table preview limited to 200 rows and 24 columns.</string>
+    <string name="preview_xlsx_empty_sheet">This sheet is empty.</string>
+    <string name="preview_xlsx_sheets_truncated">Showing first %1$d sheets.</string>
+    <string name="preview_xlsx_rows_truncated">Sheet preview limited to %1$d rows and %2$d columns.</string>
+    <string name="preview_docx_truncated">Document preview limited to the first %1$d paragraphs.</string>
+    <string name="preview_pptx_slide_header">Slide %1$d of %2$d</string>
+    <string name="preview_pptx_empty_slide">No text on this slide.</string>
+    <string name="preview_pptx_truncated">Presentation preview limited to the first %1$d slides.</string>
+
+    <!-- Editor Screen & Markdown Preview -->
+    <string name="editor_status_dirty">Unsaved changes</string>
+    <string name="editor_status_saved">Saved</string>
+    <string name="cd_undo">Undo</string>
+    <string name="cd_redo">Redo</string>
+    <string name="editor_loading">Loading text file…</string>
+    <string name="editor_load_fallback_error">Unable to open this text file.</string>
+    <string name="editor_markdown_preview_active">Editing Markdown</string>
+    <string name="editor_markdown_preview_toggle">Markdown preview</string>
+    <string name="editor_placeholder">Start typing…</string>
+    <string name="editor_stats">%1$d characters · %2$d lines</string>
+    <string name="editor_too_large">Text exceeds the 512 KB editor limit. Reduce its size before saving.</string>
+    <string name="editor_replace_title">Replace original file?</string>
+    <string name="editor_replace_message">Saving will replace the contents of %1$s. This cannot be undone.</string>
+    <string name="editor_replace_confirm">Replace and Save</string>
+    <string name="editor_keep_editing">Keep Editing</string>
+    <string name="editor_save_copy_title">Save a separate copy?</string>
+    <string name="editor_save_copy_message">Choose a destination for a new file. Your original file will remain untouched unless you choose to replace an existing file.</string>
+    <string name="editor_choose_destination">Choose Destination</string>
+    <string name="editor_discard_title">Discard unsaved changes?</string>
+    <string name="editor_discard_message">Your edits will be lost if you leave this editor.</string>
+    <string name="editor_discard_confirm">Discard</string>
+    <string name="editor_continue_editing">Continue Editing</string>
+    <string name="markdown_preview_notice">Basic preview. Raw HTML is displayed as text.</string>
+    <string name="markdown_preview_truncated">Preview limited to the first 5,000 lines.</string>
+
+    <!-- NavHost Snackbars -->
+    <string name="snackbar_inaccessible_import">Could not access %1$d selected file(s). Try selecting them again.</string>
+    <string name="snackbar_added_with_unsupported">Added %1$d file(s). Some file types are not supported.</string>
+    <string name="snackbar_added_files">Added %1$d file(s).</string>
+    <string name="snackbar_no_picker">No compatible file picker is available on this device.</string>
+    <string name="snackbar_file_inaccessible">This file is no longer accessible. Choose it again from your device.</string>
+    <string name="snackbar_added_favorite">Added \"%1$s\" to Favorites.</string>
+    <string name="snackbar_removed_favorite">Removed \"%1$s\" from Favorites.</string>
+    <string name="snackbar_removed_recent">Removed \"%1$s\" from recent files.</string>
+    <string name="snackbar_cleared_recents">Cleared recent files history.</string>
+    <string name="snackbar_cleared_favorites">Cleared favorites.</string>
+    <string name="snackbar_wiped_library">Cleared all recent files and favorites.</string>
+    <string name="snackbar_favorite_temporary_denied">Temporary external files cannot be pinned to Favorites.</string>
 </resources>

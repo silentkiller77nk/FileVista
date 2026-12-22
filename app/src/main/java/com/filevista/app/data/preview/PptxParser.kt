@@ -4,46 +4,90 @@ import org.xml.sax.Attributes
 import org.xml.sax.helpers.DefaultHandler
 import java.io.IOException
 import java.io.InputStream
+import java.util.ArrayDeque
 
 object PptxParser {
     const val DEFAULT_MAX_SLIDES = 100
+    private const val MAX_SHAPE_CHARS = 32_768
+
+    private class ShapeState(
+        var isTitle: Boolean = false,
+        val buffer: StringBuilder = StringBuilder()
+    )
+
+    private class TableState(
+        var inRow: Boolean = false,
+        var inCell: Boolean = false,
+        val rowCells: MutableList<String> = mutableListOf(),
+        val cellBuffer: StringBuilder = StringBuilder()
+    )
 
     fun parse(
         input: InputStream,
         maxSlides: Int = DEFAULT_MAX_SLIDES
     ): PreviewContent.Pptx {
-        val entries = OoxmlSupport.readZipEntries(
+        var allowedSlides: Set<String>? = null
+        var presentationXml: ByteArray? = null
+        var relsXml: ByteArray? = null
+        val seenSlidePaths = linkedSetOf<String>()
+        val slideEntries = linkedMapOf<String, ByteArray>()
+
+        OoxmlSupport.streamZipEntries(
             input = input,
             entryFilter = { name ->
+                val isSlide = name.startsWith("ppt/slides/slide") && name.endsWith(".xml")
+                if (isSlide) {
+                    seenSlidePaths.add(name)
+                }
                 name == "ppt/presentation.xml" ||
                     name == "ppt/_rels/presentation.xml.rels" ||
-                    (name.startsWith("ppt/slides/slide") && name.endsWith(".xml"))
+                    (isSlide && (allowedSlides == null || name in allowedSlides!!))
             }
-        )
+        ) { name, bytes ->
+            when {
+                name == "ppt/presentation.xml" -> {
+                    presentationXml = bytes
+                    relsXml?.let { rels ->
+                        val parsedRels = OoxmlSupport.parseRelationships(rels)
+                        allowedSlides = parsePresentationSlideOrder(bytes, parsedRels).take(maxSlides).toSet()
+                            .ifEmpty { null }
+                    }
+                }
+                name == "ppt/_rels/presentation.xml.rels" -> {
+                    relsXml = bytes
+                    presentationXml?.let { pres ->
+                        val parsedRels = OoxmlSupport.parseRelationships(bytes)
+                        allowedSlides = parsePresentationSlideOrder(pres, parsedRels).take(maxSlides).toSet()
+                            .ifEmpty { null }
+                    }
+                }
+                name.startsWith("ppt/slides/slide") && name.endsWith(".xml") -> {
+                    slideEntries[name] = bytes
+                }
+            }
+        }
 
-        if (!entries.containsKey("ppt/presentation.xml") && entries.keys.none { it.startsWith("ppt/slides/") }) {
+        if (presentationXml == null && seenSlidePaths.isEmpty()) {
             throw IOException("This PPTX file is missing its presentation content.")
         }
 
-        val rels = entries["ppt/_rels/presentation.xml.rels"]
-            ?.let { OoxmlSupport.parseRelationships(it) }
-            ?: emptyMap()
+        val rels = relsXml?.let { OoxmlSupport.parseRelationships(it) } ?: emptyMap()
 
-        val orderedSlidePaths = entries["ppt/presentation.xml"]
+        val allOrderedSlidePaths = presentationXml
             ?.let { parsePresentationSlideOrder(it, rels) }
-            ?.filter { entries.containsKey(it) }
+            ?.filter { it in seenSlidePaths }
             ?.ifEmpty { null }
-            ?: entries.keys
-                .filter { it.startsWith("ppt/slides/slide") && it.endsWith(".xml") }
+            ?: seenSlidePaths
                 .sortedBy { extractSlideNumber(it) }
 
-        if (orderedSlidePaths.isEmpty()) {
+        val availableOrdered = allOrderedSlidePaths.filter { slideEntries.containsKey(it) }
+        if (availableOrdered.isEmpty()) {
             throw IOException("This PPTX presentation contains no slides.")
         }
 
-        val truncated = orderedSlidePaths.size > maxSlides
-        val slides = orderedSlidePaths.take(maxSlides).mapIndexed { index, path ->
-            val slideXml = entries.getValue(path)
+        val truncated = allOrderedSlidePaths.size > maxSlides
+        val slides = availableOrdered.take(maxSlides).mapIndexed { index, path ->
+            val slideXml = slideEntries.getValue(path)
             val groups = parseSlide(slideXml)
             PreviewContent.PptxSlide(
                 slideNumber = index + 1,
@@ -85,17 +129,11 @@ object PptxParser {
     private fun parseSlide(bytes: ByteArray): List<PreviewContent.PptxSlideGroup> {
         val groups = mutableListOf<PreviewContent.PptxSlideGroup>()
         OoxmlSupport.parseXml(bytes, object : DefaultHandler() {
-            private var inShape = false
-            private var isTitleShape = false
-            private var inParagraph = false
-            private var inText = false
-            private var inTable = false
-            private var inTableRow = false
-            private var inTableCell = false
-            private val shapeBuffer = StringBuilder()
-            private val paragraphBuffer = StringBuilder()
-            private val rowCells = mutableListOf<String>()
-            private val cellBuffer = StringBuilder()
+            private val shapeStack = ArrayDeque<ShapeState>()
+            private val tableStack = ArrayDeque<TableState>()
+            private val paragraphStack = ArrayDeque<StringBuilder>()
+            private var inTextDepth = 0
+            private var skipSubtreeDepth = 0
 
             override fun startElement(
                 uri: String?,
@@ -106,40 +144,45 @@ object PptxParser {
                 val name = localName?.takeIf { it.isNotEmpty() }
                     ?: qName?.substringAfter(':')
                     ?: return
+                if (skipSubtreeDepth > 0) {
+                    if (name == "Fallback") skipSubtreeDepth++
+                    return
+                }
                 when (name) {
-                    "sp" -> {
-                        inShape = true
-                        isTitleShape = false
-                        shapeBuffer.setLength(0)
-                    }
-                    "ph" -> if (inShape) {
+                    "Fallback" -> skipSubtreeDepth++
+                    "sp" -> shapeStack.addLast(ShapeState())
+                    "ph" -> shapeStack.lastOrNull()?.let { shape ->
                         val phType = attributes.getValue("type")?.lowercase()
                         if (phType == "title" || phType == "ctrtitle") {
-                            isTitleShape = true
+                            shape.isTitle = true
                         }
                     }
-                    "tbl" -> inTable = true
-                    "tr" -> if (inTable) {
-                        inTableRow = true
-                        rowCells.clear()
+                    "tbl" -> tableStack.addLast(TableState())
+                    "tr" -> tableStack.lastOrNull()?.let { table ->
+                        table.inRow = true
+                        table.rowCells.clear()
                     }
-                    "tc" -> if (inTableRow) {
-                        inTableCell = true
-                        cellBuffer.setLength(0)
+                    "tc" -> tableStack.lastOrNull()?.takeIf { it.inRow }?.let { table ->
+                        table.inCell = true
+                        table.cellBuffer.setLength(0)
                     }
-                    "p" -> {
-                        inParagraph = true
-                        paragraphBuffer.setLength(0)
+                    "p" -> paragraphStack.addLast(StringBuilder())
+                    "t" -> if (paragraphStack.isNotEmpty()) inTextDepth++
+                    "br" -> paragraphStack.lastOrNull()?.let { pb ->
+                        if (pb.length < MAX_SHAPE_CHARS) pb.append('\n')
                     }
-                    "t" -> if (inParagraph) inText = true
-                    "br" -> if (inParagraph) paragraphBuffer.append('\n')
-                    "tab" -> if (inParagraph) paragraphBuffer.append('\t')
+                    "tab" -> paragraphStack.lastOrNull()?.let { pb ->
+                        if (pb.length < MAX_SHAPE_CHARS) pb.append('\t')
+                    }
                 }
             }
 
             override fun characters(ch: CharArray, start: Int, length: Int) {
-                if (inText) {
-                    paragraphBuffer.append(ch, start, length)
+                if (skipSubtreeDepth > 0 || inTextDepth <= 0) return
+                val pb = paragraphStack.lastOrNull() ?: return
+                val remaining = MAX_SHAPE_CHARS - pb.length
+                if (remaining > 0) {
+                    pb.append(ch, start, minOf(length, remaining))
                 }
             }
 
@@ -147,44 +190,51 @@ object PptxParser {
                 val name = localName?.takeIf { it.isNotEmpty() }
                     ?: qName?.substringAfter(':')
                     ?: return
+                if (skipSubtreeDepth > 0) {
+                    if (name == "Fallback") skipSubtreeDepth--
+                    return
+                }
                 when (name) {
-                    "t" -> inText = false
+                    "t" -> if (inTextDepth > 0) inTextDepth--
                     "p" -> {
-                        val text = paragraphBuffer.toString().trim()
+                        val pb = if (paragraphStack.isNotEmpty()) paragraphStack.removeLast() else return
+                        val text = pb.toString().trim()
                         if (text.isNotEmpty()) {
-                            if (inTableCell) {
-                                if (cellBuffer.isNotEmpty()) cellBuffer.append('\n')
-                                cellBuffer.append(text)
-                            } else if (inShape) {
-                                if (shapeBuffer.isNotEmpty()) shapeBuffer.append('\n')
-                                shapeBuffer.append(text)
+                            val activeTable = tableStack.lastOrNull()
+                            val activeShape = shapeStack.lastOrNull()
+                            if (activeTable != null && activeTable.inCell) {
+                                if (activeTable.cellBuffer.isNotEmpty()) activeTable.cellBuffer.append('\n')
+                                activeTable.cellBuffer.append(text)
+                            } else if (activeShape != null) {
+                                if (activeShape.buffer.length < MAX_SHAPE_CHARS) {
+                                    if (activeShape.buffer.isNotEmpty()) activeShape.buffer.append('\n')
+                                    activeShape.buffer.append(text)
+                                }
                             }
                         }
-                        inParagraph = false
-                        paragraphBuffer.setLength(0)
                     }
-                    "tc" -> if (inTableRow) {
-                        rowCells.add(cellBuffer.toString().trim())
-                        inTableCell = false
-                        cellBuffer.setLength(0)
+                    "tc" -> tableStack.lastOrNull()?.takeIf { it.inRow && it.inCell }?.let { table ->
+                        table.rowCells.add(table.cellBuffer.toString().trim())
+                        table.inCell = false
+                        table.cellBuffer.setLength(0)
                     }
-                    "tr" -> if (inTable) {
-                        val rowText = rowCells.filter { it.isNotEmpty() }.joinToString(" | ")
+                    "tr" -> tableStack.lastOrNull()?.takeIf { it.inRow }?.let { table ->
+                        val rowText = table.rowCells.filter { it.isNotEmpty() }.joinToString(" | ")
                         if (rowText.isNotEmpty()) {
                             groups.add(PreviewContent.PptxSlideGroup(rowText, isTitle = false))
                         }
-                        inTableRow = false
-                        rowCells.clear()
+                        table.inRow = false
+                        table.rowCells.clear()
                     }
-                    "tbl" -> inTable = false
+                    "tbl" -> if (tableStack.isNotEmpty()) {
+                        tableStack.removeLast()
+                    }
                     "sp" -> {
-                        val text = shapeBuffer.toString().trim()
+                        val shape = if (shapeStack.isNotEmpty()) shapeStack.removeLast() else return
+                        val text = shape.buffer.toString().trim()
                         if (text.isNotEmpty()) {
-                            groups.add(PreviewContent.PptxSlideGroup(text, isTitle = isTitleShape))
+                            groups.add(PreviewContent.PptxSlideGroup(text, isTitle = shape.isTitle))
                         }
-                        inShape = false
-                        isTitleShape = false
-                        shapeBuffer.setLength(0)
                     }
                 }
             }

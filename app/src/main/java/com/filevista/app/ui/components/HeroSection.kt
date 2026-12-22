@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,10 +30,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filevista.app.R
+import com.filevista.app.ui.TestTags
 import com.filevista.app.ui.theme.FileVistaPurple
 import com.filevista.app.ui.theme.PrimaryGradientEnd
 import com.filevista.app.ui.theme.PrimaryGradientStart
@@ -45,7 +50,9 @@ fun HeroSection(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(TestTags.HOME_HERO_CARD),
         shape = RoundedCornerShape(24.dp),
         shadowElevation = 6.dp,
         color = Color.Transparent
@@ -70,7 +77,7 @@ fun HeroSection(
             ) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = Color.White.copy(alpha = 0.16f)
+                    color = Color.White.copy(alpha = 0.18f)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -110,7 +117,7 @@ fun HeroSection(
                 Text(
                     text = stringResource(id = R.string.tagline),
                     style = MaterialTheme.typography.bodyLarge.copy(
-                        color = Color(0xFFE4E7FF),
+                        color = Color(0xFFF3F4FF),
                         fontWeight = FontWeight.Medium
                     )
                 )
@@ -120,9 +127,8 @@ fun HeroSection(
                 Text(
                     text = stringResource(id = R.string.local_first_desc),
                     style = MaterialTheme.typography.bodySmall.copy(
-                        color = Color(0xFFD6DAFF)
-                    ),
-                    maxLines = 2
+                        color = Color(0xFFEBEFFF)
+                    )
                 )
 
                 Spacer(modifier = Modifier.height(20.dp))
@@ -137,8 +143,11 @@ fun HeroSection(
                             contentColor = FileVistaPurple
                         ),
                         shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                        modifier = Modifier.weight(1f)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag(TestTags.HOME_OPEN_FILE_BUTTON)
                     ) {
                         Icon(
                             imageVector = Icons.Default.FileOpen,
@@ -152,7 +161,9 @@ fun HeroSection(
                                 color = FileVistaPurple,
                                 fontWeight = FontWeight.Bold
                             ),
-                            maxLines = 1
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
                         )
                     }
 
@@ -162,11 +173,14 @@ fun HeroSection(
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag(TestTags.HOME_BROWSE_BUTTON),
                         border = BorderStroke(
                             width = 1.5.dp,
-                            color = Color.White.copy(alpha = 0.85f)
+                            color = Color.White.copy(alpha = 0.9f)
                         )
                     ) {
                         Icon(
@@ -181,7 +195,9 @@ fun HeroSection(
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold
                             ),
-                            maxLines = 1
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }

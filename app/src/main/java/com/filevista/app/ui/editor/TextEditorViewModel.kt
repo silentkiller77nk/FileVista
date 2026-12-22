@@ -1,18 +1,26 @@
 package com.filevista.app.ui.editor
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.CreationExtras
 import com.filevista.app.data.editor.EditorSaveValidation
 import com.filevista.app.data.editor.EditorTextState
+import com.filevista.app.data.editor.PendingEditorBackup
+import com.filevista.app.data.editor.SaveRollbackFailedException
 import com.filevista.app.data.editor.TextEditorStorage
 import com.filevista.app.data.editor.TextEditorValidation
 import com.filevista.app.data.model.FileItem
 import com.filevista.app.data.model.FileType
+import java.io.FileNotFoundException
 import java.io.IOException
+import java.nio.charset.CharacterCodingException
 import java.util.ArrayDeque
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,6 +30,7 @@ import kotlinx.coroutines.withContext
 data class TextEditorUiState(
     val file: FileItem,
     val editorText: EditorTextState = EditorTextState(""),
+    val validation: EditorSaveValidation = TextEditorValidation.validate(file.name, "", file.mimeType),
     val isLoading: Boolean = true,
     val isLoaded: Boolean = false,
     val isSaving: Boolean = false,
@@ -30,228 +39,551 @@ data class TextEditorUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val lastSaveWasSaveAs: Boolean = false,
-    val saveCompletedCount: Int = 0
+    val saveCompletedCount: Int = 0,
+    val pendingBackup: PendingEditorBackup? = null,
+    val isRecoveringBackup: Boolean = false
 )
 
 class TextEditorViewModel(
     file: FileItem,
-    private val storage: TextEditorStorage
+    private val storage: TextEditorStorage,
+    private val savedStateHandle: SavedStateHandle? = null
 ) : ViewModel() {
     private val _state = MutableStateFlow(TextEditorUiState(file))
     val state: StateFlow<TextEditorUiState> = _state.asStateFlow()
-    private val undoStack = ArrayDeque<String>()
-    private val redoStack = ArrayDeque<String>()
+
+    private val historyLock = Any()
+    private val undoStack = ArrayDeque<TextEditDelta>()
+    private val redoStack = ArrayDeque<TextEditDelta>()
+    private var loadJob: Job? = null
 
     init {
-        load()
+        val restoredText = savedStateHandle?.get<String>(KEY_DRAFT_TEXT)
+        val restoredOriginal = savedStateHandle?.get<String>(KEY_ORIGINAL_TEXT)
+        val restoredMarkdownPreview = savedStateHandle?.get<Boolean>(KEY_MARKDOWN_PREVIEW) ?: false
+        if (restoredText != null && restoredOriginal != null) {
+            val restoredEditorState = EditorTextState(originalText = restoredOriginal, text = restoredText)
+            _state.value = _state.value.copy(
+                editorText = restoredEditorState,
+                validation = TextEditorValidation.validate(file.name, restoredText, file.mimeType),
+                isLoading = false,
+                isLoaded = true,
+                markdownPreview = restoredMarkdownPreview && file.fileType == FileType.MD
+            )
+            refreshPendingBackup()
+        } else {
+            load()
+        }
     }
 
     fun load() {
+        loadJob?.cancel()
         val file = _state.value.file
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             _state.value = _state.value.copy(isLoading = true, isLoaded = false, errorMessage = null)
             try {
                 val text = withContext(Dispatchers.IO) {
                     storage.load(file.uriString, file.name)
                 }
-                _state.value = _state.value.copy(
-                    editorText = EditorTextState(text),
-                    isLoading = false,
-                    isLoaded = true,
-                    errorMessage = null,
-                    canUndo = false,
-                    canRedo = false
-                )
-                undoStack.clear()
-                redoStack.clear()
+                synchronized(historyLock) {
+                    undoStack.clear()
+                    redoStack.clear()
+                    val nextEditorState = EditorTextState(text)
+                    persistDraft(nextEditorState, markdownPreview = false)
+                    _state.value = _state.value.copy(
+                        editorText = nextEditorState,
+                        validation = TextEditorValidation.validate(file.name, text, file.mimeType),
+                        isLoading = false,
+                        isLoaded = true,
+                        errorMessage = null,
+                        canUndo = false,
+                        canRedo = false
+                    )
+                }
             } catch (error: CancellationException) {
                 throw error
-            } catch (error: SecurityException) {
+            } catch (error: Throwable) {
                 _state.value = _state.value.copy(
                     isLoading = false,
-                    errorMessage = "Access was denied. Re-select this file and try again."
-                )
-            } catch (error: IOException) {
-                _state.value = _state.value.copy(
-                    isLoading = false,
-                    errorMessage = error.message ?: "Unable to load this text file."
-                )
-            } catch (error: IllegalArgumentException) {
-                _state.value = _state.value.copy(
-                    isLoading = false,
-                    errorMessage = "This file cannot be edited."
-                )
-            } catch (error: UnsupportedOperationException) {
-                _state.value = _state.value.copy(
-                    isLoading = false,
-                    errorMessage = "This provider cannot open this file for editing."
-                )
-            } catch (error: IllegalStateException) {
-                _state.value = _state.value.copy(
-                    isLoading = false,
-                    errorMessage = "This provider could not load the text file."
+                    errorMessage = mapLoadError(error)
                 )
             }
+            // FV-001: surface any staged pre-write backup even when the SAF
+            // load itself failed, so the user can still recover the original.
+            refreshPendingBackup()
         }
     }
 
     fun edit(text: String) {
-        val current = _state.value
-        if (current.isLoading || current.isSaving || text == current.editorText.text) return
-        push(undoStack, current.editorText.text)
-        redoStack.clear()
-        _state.value = current.copy(
-            editorText = current.editorText.edit(text),
-            errorMessage = null,
-            markdownPreview = false,
-            canUndo = undoStack.isNotEmpty(),
-            canRedo = false
-        )
+        synchronized(historyLock) {
+            val current = _state.value
+            if (
+                current.isLoading || current.isSaving || current.isRecoveringBackup ||
+                text == current.editorText.text
+            ) return
+            val delta = computeDelta(current.editorText.text, text)
+            push(undoStack, delta)
+            redoStack.clear()
+            val nextEditorState = current.editorText.edit(text)
+            persistDraft(nextEditorState, markdownPreview = false)
+            _state.value = current.copy(
+                editorText = nextEditorState,
+                validation = TextEditorValidation.validate(current.file.name, text, current.file.mimeType),
+                errorMessage = null,
+                markdownPreview = false,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = false
+            )
+        }
     }
 
     fun undo() {
-        if (undoStack.isEmpty()) return
-        val current = _state.value
-        push(redoStack, current.editorText.text)
-        _state.value = current.copy(
-            editorText = current.editorText.edit(undoStack.removeLast()),
-            canUndo = undoStack.isNotEmpty(),
-            canRedo = redoStack.isNotEmpty(),
-            errorMessage = null
-        )
+        synchronized(historyLock) {
+            if (undoStack.isEmpty()) return
+            val current = _state.value
+            if (current.isLoading || current.isSaving || current.isRecoveringBackup) return
+            val undoDelta = undoStack.removeLast()
+            val (restoredText, redoDelta) = applyDelta(current.editorText.text, undoDelta)
+            push(redoStack, redoDelta)
+            val nextEditorState = current.editorText.edit(restoredText)
+            persistDraft(nextEditorState, current.markdownPreview)
+            _state.value = current.copy(
+                editorText = nextEditorState,
+                validation = TextEditorValidation.validate(
+                    current.file.name,
+                    restoredText,
+                    current.file.mimeType
+                ),
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+                errorMessage = null
+            )
+        }
     }
 
     fun redo() {
-        if (redoStack.isEmpty()) return
-        val current = _state.value
-        push(undoStack, current.editorText.text)
-        _state.value = current.copy(
-            editorText = current.editorText.edit(redoStack.removeLast()),
-            canUndo = undoStack.isNotEmpty(),
-            canRedo = redoStack.isNotEmpty(),
-            errorMessage = null
-        )
+        synchronized(historyLock) {
+            if (redoStack.isEmpty()) return
+            val current = _state.value
+            if (current.isLoading || current.isSaving || current.isRecoveringBackup) return
+            val redoDelta = redoStack.removeLast()
+            val (restoredText, undoDelta) = applyDelta(current.editorText.text, redoDelta)
+            push(undoStack, undoDelta)
+            val nextEditorState = current.editorText.edit(restoredText)
+            persistDraft(nextEditorState, current.markdownPreview)
+            _state.value = current.copy(
+                editorText = nextEditorState,
+                validation = TextEditorValidation.validate(
+                    current.file.name,
+                    restoredText,
+                    current.file.mimeType
+                ),
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+                errorMessage = null
+            )
+        }
     }
 
     fun setMarkdownPreview(enabled: Boolean) {
-        if (_state.value.file.fileType == FileType.MD) {
-            _state.value = _state.value.copy(markdownPreview = enabled)
+        val current = _state.value
+        if (current.file.fileType == FileType.MD) {
+            savedStateHandle?.set(KEY_MARKDOWN_PREVIEW, enabled)
+            _state.value = current.copy(markdownPreview = enabled)
+        }
+    }
+
+    /**
+     * FV-001: rewrites the document with the verified ORIGINAL (pre-write)
+     * bytes from the staged backup, then clears the backup. On failure the
+     * backup is kept so recovery can be retried.
+     */
+    fun restorePendingBackup() {
+        beginRecoveryAction()?.let { snapshot ->
+            viewModelScope.launch {
+                try {
+                    val restoredText = withContext(Dispatchers.IO) {
+                        storage.restorePendingBackup(snapshot.file.uriString)
+                    }
+                    synchronized(historyLock) {
+                        val current = _state.value
+                        val nextEditorState = EditorTextState(restoredText)
+                        persistDraft(nextEditorState, markdownPreview = false)
+                        _state.value = current.copy(
+                            editorText = nextEditorState,
+                            validation = TextEditorValidation.validate(
+                                current.file.name,
+                                restoredText,
+                                current.file.mimeType
+                            ),
+                            isLoading = false,
+                            isLoaded = true,
+                            isRecoveringBackup = false,
+                            pendingBackup = null,
+                            errorMessage = null,
+                            markdownPreview = false,
+                            canUndo = false,
+                            canRedo = false
+                        )
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    failRecoveryAction(error)
+                }
+            }
+        }
+    }
+
+    /**
+     * FV-001: loads the backed-up original text into the editor as a dirty
+     * draft so the user can keep it via Save a Copy. The backup is kept.
+     */
+    fun loadPendingBackupIntoEditor() {
+        beginRecoveryAction()?.let { snapshot ->
+            viewModelScope.launch {
+                try {
+                    val backupText = withContext(Dispatchers.IO) {
+                        storage.readPendingBackupText(snapshot.file.uriString)
+                    }
+                    synchronized(historyLock) {
+                        val current = _state.value
+                        if (backupText == null) {
+                            // The backup vanished or is unreadable; drop the banner.
+                            _state.value = current.copy(
+                                isRecoveringBackup = false,
+                                pendingBackup = null
+                            )
+                        } else {
+                            val nextEditorState = EditorTextState(
+                                originalText = current.editorText.originalText,
+                                text = backupText
+                            )
+                            persistDraft(nextEditorState, markdownPreview = false)
+                            _state.value = current.copy(
+                                editorText = nextEditorState,
+                                validation = TextEditorValidation.validate(
+                                    current.file.name,
+                                    backupText,
+                                    current.file.mimeType
+                                ),
+                                isLoading = false,
+                                isLoaded = true,
+                                isRecoveringBackup = false,
+                                errorMessage = null,
+                                markdownPreview = false,
+                                canUndo = false,
+                                canRedo = false
+                            )
+                        }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    failRecoveryAction(error)
+                }
+            }
+        }
+    }
+
+    /** FV-001: deletes the staged backup without touching the document. */
+    fun discardPendingBackup() {
+        beginRecoveryAction()?.let { snapshot ->
+            viewModelScope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        storage.discardPendingBackup(snapshot.file.uriString)
+                    }
+                    synchronized(historyLock) {
+                        _state.value = _state.value.copy(
+                            pendingBackup = null,
+                            isRecoveringBackup = false
+                        )
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    failRecoveryAction(error)
+                }
+            }
         }
     }
 
     fun save() {
-        val current = _state.value
-        if (!canSave(current, requireDirty = true)) return
-        _state.value = current.copy(isSaving = true, errorMessage = null)
+        val snapshot = synchronized(historyLock) {
+            val current = _state.value
+            if (!canSave(current, requireDirty = true)) return
+            _state.value = current.copy(isSaving = true, errorMessage = null)
+            current
+        }
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
                     storage.save(
-                        current.file.uriString,
-                        current.file.name,
-                        current.editorText.text
+                        snapshot.file.uriString,
+                        snapshot.file.name,
+                        snapshot.editorText.text
                     )
                 }
-                completeSave(current.file, wasSaveAs = false)
+                completeSave(snapshot.file, wasSaveAs = false)
             } catch (error: CancellationException) {
                 throw error
-            } catch (error: SecurityException) {
-                failSave("Write access was denied. Use Save As to create an editable copy.")
-            } catch (error: IOException) {
-                failSave(error.message ?: "Unable to save. Your changes are still available.")
-            } catch (error: IllegalArgumentException) {
-                failSave("This file cannot be saved. Your changes are still available.")
-            } catch (error: UnsupportedOperationException) {
-                failSave("This provider does not support writing. Use Save As instead.")
-            } catch (error: IllegalStateException) {
-                failSave("This provider could not save the file. Your changes are still available.")
+            } catch (error: Throwable) {
+                failSave(mapSaveError(error, isSaveAs = false))
             }
         }
     }
 
     fun saveAs(uriString: String) {
-        val current = _state.value
-        if (!canSave(current, requireDirty = false)) return
-        _state.value = current.copy(isSaving = true, errorMessage = null)
+        val snapshot = synchronized(historyLock) {
+            val current = _state.value
+            if (!canSave(current, requireDirty = false)) return
+            _state.value = current.copy(isSaving = true, errorMessage = null)
+            current
+        }
         viewModelScope.launch {
             try {
                 val savedName = withContext(Dispatchers.IO) {
                     storage.saveAs(
                         uriString,
-                        current.file.name,
-                        current.editorText.text
+                        snapshot.file.name,
+                        snapshot.editorText.text
                     )
                 }
-                val savedFile = current.file.copy(
+                val savedType = FileType.fromFileName(savedName)
+                val savedFile = snapshot.file.copy(
                     id = uriString,
                     name = savedName,
                     uriString = uriString,
-                    fileType = FileType.fromFileName(savedName),
-                    sizeBytes = current.editorText.text.toByteArray(Charsets.UTF_8).size.toLong(),
-                    lastModified = System.currentTimeMillis()
+                    fileType = savedType,
+                    sizeBytes = TextEditorValidation.utf8ByteLength(snapshot.editorText.text).toLong(),
+                    lastModified = System.currentTimeMillis(),
+                    mimeType = savedType.mimeType
                 )
                 completeSave(savedFile, wasSaveAs = true)
             } catch (error: CancellationException) {
                 throw error
-            } catch (error: SecurityException) {
-                failSave("Write access was denied. Your changes are still available.")
-            } catch (error: IOException) {
-                failSave(error.message ?: "Save As failed. Your changes are still available.")
-            } catch (error: IllegalArgumentException) {
-                failSave("Choose a TXT or Markdown destination. Your changes are still available.")
-            } catch (error: UnsupportedOperationException) {
-                failSave("This provider does not support writing. Your changes are still available.")
-            } catch (error: IllegalStateException) {
-                failSave("This provider could not save the copy. Your changes are still available.")
+            } catch (error: Throwable) {
+                failSave(mapSaveError(error, isSaveAs = true))
             }
         }
     }
 
+    /**
+     * FV-001: re-reads the staged backup state from the store without mutating
+     * the document; used on load, after failed saves and after process restore.
+     */
+    private fun refreshPendingBackup() {
+        val uriString = _state.value.file.uriString
+        viewModelScope.launch {
+            val pending = withContext(Dispatchers.IO) {
+                try {
+                    storage.findPendingBackup(uriString)
+                } catch (error: Exception) {
+                    null
+                }
+            }
+            synchronized(historyLock) {
+                _state.value = _state.value.copy(pendingBackup = pending)
+            }
+        }
+    }
+
+    /**
+     * Guards concurrent recovery actions against save/load. Returns the state
+     * snapshot to act on, or null when no backup exists or another operation
+     * is already in flight.
+     */
+    private fun beginRecoveryAction(): TextEditorUiState? {
+        return synchronized(historyLock) {
+            val current = _state.value
+            if (
+                current.pendingBackup == null ||
+                current.isLoading ||
+                current.isSaving ||
+                current.isRecoveringBackup
+            ) {
+                null
+            } else {
+                _state.value = current.copy(isRecoveringBackup = true, errorMessage = null)
+                current
+            }
+        }
+    }
+
+    private fun failRecoveryAction(error: Throwable) {
+        synchronized(historyLock) {
+            _state.value = _state.value.copy(
+                isRecoveringBackup = false,
+                errorMessage = mapSaveError(error, isSaveAs = false)
+            )
+        }
+    }
+
     private fun canSave(current: TextEditorUiState, requireDirty: Boolean): Boolean {
-        if (current.isLoading || !current.isLoaded || current.isSaving) {
+        if (current.isLoading || !current.isLoaded || current.isSaving || current.isRecoveringBackup) {
             return false
         }
         if (requireDirty && !current.editorText.isDirty) return false
-        return TextEditorValidation.validate(current.file.name, current.editorText.text) ==
-            EditorSaveValidation.VALID
+        return current.validation == EditorSaveValidation.VALID
     }
 
+    /**
+     * FV-001: on verified save success the storage layer has already cleared
+     * its staged backup, so the banner state is dropped here.
+     */
     private fun completeSave(file: FileItem, wasSaveAs: Boolean) {
-        val current = _state.value
-        _state.value = current.copy(
-            file = file,
-            editorText = current.editorText.markSaved(),
-            isSaving = false,
-            errorMessage = null,
-            markdownPreview = current.markdownPreview && file.fileType == FileType.MD,
-            canUndo = false,
-            canRedo = false,
-            lastSaveWasSaveAs = wasSaveAs,
-            saveCompletedCount = current.saveCompletedCount + 1
-        )
-        undoStack.clear()
-        redoStack.clear()
+        synchronized(historyLock) {
+            val current = _state.value
+            val nextEditorState = EditorTextState(current.editorText.text)
+            persistDraft(nextEditorState, current.markdownPreview)
+            _state.value = current.copy(
+                file = file,
+                editorText = nextEditorState,
+                validation = TextEditorValidation.validate(file.name, nextEditorState.text, file.mimeType),
+                isSaving = false,
+                pendingBackup = null,
+                lastSaveWasSaveAs = wasSaveAs,
+                saveCompletedCount = current.saveCompletedCount + 1,
+                errorMessage = null
+            )
+        }
     }
 
     private fun failSave(message: String) {
-        val current = _state.value
-        _state.value = current.copy(
-            editorText = current.editorText.saveFailed(message),
-            isSaving = false,
-            errorMessage = message
+        synchronized(historyLock) {
+            _state.value = _state.value.copy(isSaving = false, errorMessage = message)
+        }
+        // FV-001: staging may have changed while the save was failing; refresh
+        // the banner so the user can still recover if a backup now exists.
+        refreshPendingBackup()
+    }
+
+    private fun persistDraft(editorState: EditorTextState, markdownPreview: Boolean) {
+        savedStateHandle?.set(KEY_DRAFT_TEXT, editorState.text)
+        savedStateHandle?.set(KEY_ORIGINAL_TEXT, editorState.originalText)
+        savedStateHandle?.set(KEY_MARKDOWN_PREVIEW, markdownPreview)
+    }
+
+    private fun push(stack: ArrayDeque<TextEditDelta>, delta: TextEditDelta) {
+        stack.addLast(delta)
+        if (stack.size > MAX_HISTORY_SIZE) {
+            stack.removeFirst()
+        }
+    }
+
+    private fun computeDelta(before: String, after: String): TextEditDelta {
+        val commonPrefix = before.commonPrefixWith(after).length
+        val commonSuffix = before.length.coerceAtLeast(commonPrefix).let { _ ->
+            val maxSuffix = minOf(before.length - commonPrefix, after.length - commonPrefix)
+            var suffix = 0
+            while (suffix < maxSuffix) {
+                val b = before[before.length - 1 - suffix]
+                val a = after[after.length - 1 - suffix]
+                if (b != a) break
+                suffix++
+            }
+            suffix
+        }
+        val removedText = before.substring(
+            commonPrefix,
+            before.length - commonSuffix
+        )
+        val insertedText = after.substring(
+            commonPrefix,
+            after.length - commonSuffix
+        )
+        return TextEditDelta(
+            offset = commonPrefix,
+            removedText = removedText,
+            insertedText = insertedText
         )
     }
 
-    private fun push(stack: ArrayDeque<String>, text: String) {
-        if (stack.size == MAX_UNDO_STEPS) stack.removeFirst()
-        stack.addLast(text)
+    private fun applyDelta(text: String, delta: TextEditDelta): Pair<String, TextEditDelta> {
+        val updated = StringBuilder(text)
+            .replace(
+                delta.offset,
+                delta.offset + delta.removedText.length,
+                delta.insertedText
+            )
+            .toString()
+        val inverse = TextEditDelta(
+            offset = delta.offset,
+            removedText = delta.insertedText,
+            insertedText = delta.removedText
+        )
+        return updated to inverse
     }
 
+    /**
+     * Phase 6B-2 (S1-A): surfaces the safe, actionable causes produced by our own
+     * repository layer (>512 KB size limit, non-UTF-8 encoding, unsupported editable
+     * type, missing document) instead of swallowing them into a generic message.
+     * Only messages emitted by TextEditorRepository are ever passed through; unknown
+     * or raw OS/provider IOExceptions keep the generic fallback so provider paths
+     * and URIs are never leaked to the UI.
+     */
+    private fun mapLoadError(error: Throwable): String {
+        return when {
+            error is SecurityException -> "Access to this file was denied."
+            error is CharacterCodingException ->
+                "This file is not valid UTF-8 and cannot be safely edited."
+            error is FileNotFoundException ->
+                "This file could not be found. It may have been moved or deleted."
+            error is IOException -> when {
+                error.message?.contains("512 KB") == true ->
+                    "This file is larger than the 512 KB editor limit."
+                error.message?.contains("not valid UTF-8") == true ->
+                    "This file is not valid UTF-8 and cannot be safely edited."
+                error.message?.contains("cannot be edited") == true ->
+                    "This file type cannot be edited."
+                else -> "The file could not be read. It may be unavailable."
+            }
+            else -> "An unexpected error occurred while loading the file."
+        }
+    }
+
+    private fun mapSaveError(error: Throwable, isSaveAs: Boolean): String {
+        return when (error) {
+            is SecurityException ->
+                "Access was denied while writing to this location."
+            is SaveRollbackFailedException ->
+                if (isSaveAs) {
+                    "Save a Copy failed and the destination file could not be restored cleanly. Try Save a Copy to a new file."
+                } else {
+                    "Save failed and the original file could not be restored cleanly. Keep this editor open and use Save a Copy immediately to protect your text."
+                }
+            is IOException ->
+                if (isSaveAs) {
+                    "The file could not be written to the selected location."
+                } else {
+                    "The file could not be written. Your changes are kept in the editor."
+                }
+            else -> "An unexpected error occurred while saving."
+        }
+    }
+
+    data class TextEditDelta(
+        val offset: Int,
+        val removedText: String,
+        val insertedText: String
+    )
+
     companion object {
-        private const val MAX_UNDO_STEPS = 20
+        const val MAX_HISTORY_SIZE = 500
+        const val KEY_DRAFT_TEXT = "editor_draft_text"
+        const val KEY_ORIGINAL_TEXT = "editor_original_text"
+        const val KEY_MARKDOWN_PREVIEW = "editor_markdown_preview"
     }
 }
 
+/**
+ * Default factory used by the editor screen. Keeps the pre-FV-001 constructor
+ * shape (file + storage) and, when the caller supplies creation extras, hands
+ * the editor a real SavedStateHandle so drafts and the recovery banner survive
+ * configuration changes and process death.
+ */
 class TextEditorViewModelFactory(
     private val file: FileItem,
     private val storage: TextEditorStorage
@@ -260,6 +592,22 @@ class TextEditorViewModelFactory(
         if (!modelClass.isAssignableFrom(TextEditorViewModel::class.java)) {
             throw IllegalArgumentException("Unsupported editor ViewModel type: ${modelClass.name}")
         }
+        @Suppress("UNCHECKED_CAST")
         return modelClass.cast(TextEditorViewModel(file, storage))
     }
+
+    override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
+        if (!modelClass.isAssignableFrom(TextEditorViewModel::class.java)) {
+            throw IllegalArgumentException("Unsupported editor ViewModel type: ${modelClass.name}")
+        }
+        @Suppress("UNCHECKED_CAST")
+        return modelClass.cast(
+            TextEditorViewModel(
+                file = file,
+                storage = storage,
+                savedStateHandle = extras.createSavedStateHandle()
+            )
+        )
+    }
 }
+

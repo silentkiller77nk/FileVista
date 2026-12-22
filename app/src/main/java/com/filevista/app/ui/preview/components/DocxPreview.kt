@@ -13,14 +13,24 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.filevista.app.R
 import com.filevista.app.data.preview.DocxParser
 import com.filevista.app.data.preview.PreviewContent
+import com.filevista.app.ui.TestTags
 
 @Composable
 fun DocxPreview(content: PreviewContent.Docx, modifier: Modifier = Modifier) {
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag(TestTags.PREVIEW_DOCX)
+    ) {
         SelectionContainer(
             modifier = Modifier
                 .weight(1f)
@@ -38,17 +48,24 @@ fun DocxPreview(content: PreviewContent.Docx, modifier: Modifier = Modifier) {
                         3 -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                         else -> MaterialTheme.typography.bodyMedium
                     }
+                    val blockModifier = if (block.headingLevel != null) {
+                        Modifier
+                            .fillMaxWidth()
+                            .semantics { heading() }
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
                     Text(
                         text = block.text,
                         style = style,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = blockModifier
                     )
                 }
             }
         }
         if (content.truncated) {
             Text(
-                text = "Document preview limited to the first ${DocxParser.DEFAULT_MAX_BLOCKS} paragraphs.",
+                text = stringResource(R.string.preview_docx_truncated, DocxParser.DEFAULT_MAX_BLOCKS),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)

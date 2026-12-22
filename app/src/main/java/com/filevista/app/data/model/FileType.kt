@@ -1,6 +1,6 @@
 package com.filevista.app.data.model
 
-import androidx.compose.ui.graphics.Color
+import com.filevista.app.data.preview.PreviewKind
 
 /**
  * File category grouping for filtering and dashboard statistics.
@@ -18,9 +18,10 @@ enum class FileCategory(
 }
 
 /**
- * Supported file types in FileVista.
- * Audio and video formats are explicitly excluded per core requirements.
- * TXT and MD support editing; others are initially read-only.
+ * Single source of truth for supported file types in FileVista.
+ * Audio, video, and unsupported legacy binary Office formats (DOC/RTF/XLS) are excluded.
+ * All text, markup, data, and code formats support editing; documents, spreadsheets (XLSX),
+ * presentations, images, and SVGs are read-only.
  */
 enum class FileType(
     val extension: String,
@@ -28,89 +29,328 @@ enum class FileType(
     val category: FileCategory,
     val canEdit: Boolean,
     val mimeType: String,
-    val badgeColor: Long
+    val badgeColor: Long,
+    val previewKind: PreviewKind,
+    val aliasExtensions: Set<String> = emptySet(),
+    val aliasMimeTypes: Set<String> = emptySet()
 ) {
     // Documents
-    PDF("pdf", "PDF", FileCategory.DOCUMENTS, false, "application/pdf", 0xFFEF4444),
-    DOCX("docx", "DOCX", FileCategory.DOCUMENTS, false, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 0xFF2563EB),
-    DOC("doc", "DOC", FileCategory.DOCUMENTS, false, "application/msword", 0xFF1D4ED8),
-    PPTX("pptx", "PPTX", FileCategory.DOCUMENTS, false, "application/vnd.openxmlformats-officedocument.presentationml.presentation", 0xFFEA580C),
-    RTF("rtf", "RTF", FileCategory.DOCUMENTS, false, "application/rtf", 0xFF0284C7),
+    PDF(
+        extension = "pdf",
+        displayName = "PDF",
+        category = FileCategory.DOCUMENTS,
+        canEdit = false,
+        mimeType = "application/pdf",
+        badgeColor = 0xFFEF4444,
+        previewKind = PreviewKind.PDF
+    ),
+    DOCX(
+        extension = "docx",
+        displayName = "DOCX",
+        category = FileCategory.DOCUMENTS,
+        canEdit = false,
+        mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        badgeColor = 0xFF2563EB,
+        previewKind = PreviewKind.DOCX
+    ),
+    PPTX(
+        extension = "pptx",
+        displayName = "PPTX",
+        category = FileCategory.DOCUMENTS,
+        canEdit = false,
+        mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        badgeColor = 0xFFEA580C,
+        previewKind = PreviewKind.PPTX
+    ),
 
     // Notes & Editable text
-    TXT("txt", "TXT", FileCategory.NOTES, true, "text/plain", 0xFF8B5CF6),
-    MD("md", "Markdown", FileCategory.NOTES, true, "text/markdown", 0xFF7C3AED),
+    TXT(
+        extension = "txt",
+        displayName = "TXT",
+        category = FileCategory.NOTES,
+        canEdit = true,
+        mimeType = "text/plain",
+        badgeColor = 0xFF8B5CF6,
+        previewKind = PreviewKind.TEXT,
+        aliasExtensions = setOf("text")
+    ),
+    MD(
+        extension = "md",
+        displayName = "Markdown",
+        category = FileCategory.NOTES,
+        canEdit = true,
+        mimeType = "text/markdown",
+        badgeColor = 0xFF7C3AED,
+        previewKind = PreviewKind.MARKDOWN,
+        aliasExtensions = setOf("markdown"),
+        aliasMimeTypes = setOf("text/x-markdown")
+    ),
 
     // Data / Sheets
-    CSV("csv", "CSV", FileCategory.SHEETS, false, "text/csv", 0xFF10B981),
-    XLSX("xlsx", "Excel", FileCategory.SHEETS, false, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 0xFF059669),
-    XLS("xls", "Excel", FileCategory.SHEETS, false, "application/vnd.ms-excel", 0xFF047857),
+    CSV(
+        extension = "csv",
+        displayName = "CSV",
+        category = FileCategory.SHEETS,
+        canEdit = true,
+        mimeType = "text/csv",
+        badgeColor = 0xFF10B981,
+        previewKind = PreviewKind.CSV,
+        aliasMimeTypes = setOf("text/comma-separated-values", "application/csv")
+    ),
+    XLSX(
+        extension = "xlsx",
+        displayName = "Excel",
+        category = FileCategory.SHEETS,
+        canEdit = false,
+        mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        badgeColor = 0xFF059669,
+        previewKind = PreviewKind.XLSX
+    ),
 
     // Code & Structured Data
-    JSON("json", "JSON", FileCategory.CODE, false, "application/json", 0xFFF59E0B),
-    XML("xml", "XML", FileCategory.CODE, false, "application/xml", 0xFFD97706),
-    HTML("html", "HTML", FileCategory.CODE, false, "text/html", 0xFFF97316),
-    CSS("css", "CSS", FileCategory.CODE, false, "text/css", 0xFF2563EB),
-    LOG("log", "Log", FileCategory.CODE, false, "text/plain", 0xFF64748B),
-    SQL("sql", "SQL", FileCategory.CODE, false, "application/sql", 0xFF0D9488),
-    KOTLIN("kt", "Kotlin", FileCategory.CODE, false, "text/x-kotlin", 0xFF9333EA),
-    JAVA("java", "Java", FileCategory.CODE, false, "text/x-java-source", 0xFFDC2626),
-    PYTHON("py", "Python", FileCategory.CODE, false, "text/x-python", 0xFF3B82F6),
-    JAVASCRIPT("js", "JS", FileCategory.CODE, false, "application/javascript", 0xFFEAB308),
-    TYPESCRIPT("ts", "TS", FileCategory.CODE, false, "application/typescript", 0xFF3B82F6),
-    CPP("cpp", "C++", FileCategory.CODE, false, "text/x-c++src", 0xFF0284C7),
-    CSHARP("cs", "C#", FileCategory.CODE, false, "text/x-csharp", 0xFF0D9488),
+    JSON(
+        extension = "json",
+        displayName = "JSON",
+        category = FileCategory.CODE,
+        canEdit = true,
+        mimeType = "application/json",
+        badgeColor = 0xFFF59E0B,
+        previewKind = PreviewKind.JSON,
+        aliasMimeTypes = setOf("text/json")
+    ),
+    XML(
+        extension = "xml",
+        displayName = "XML",
+        category = FileCategory.CODE,
+        canEdit = true,
+        mimeType = "application/xml",
+        badgeColor = 0xFFD97706,
+        previewKind = PreviewKind.XML,
+        aliasMimeTypes = setOf("text/xml")
+    ),
+    HTML(
+        extension = "html",
+        displayName = "HTML",
+        category = FileCategory.CODE,
+        canEdit = true,
+        mimeType = "text/html",
+        badgeColor = 0xFFF97316,
+        previewKind = PreviewKind.HTML,
+        aliasExtensions = setOf("htm")
+    ),
+    CSS(
+        extension = "css",
+        displayName = "CSS",
+        category = FileCategory.CODE,
+        canEdit = true,
+        mimeType = "text/css",
+        badgeColor = 0xFF2563EB,
+        previewKind = PreviewKind.CODE
+    ),
+    LOG(
+        extension = "log",
+        displayName = "Log",
+        category = FileCategory.CODE,
+        canEdit = true,
+        mimeType = "text/plain",
+        badgeColor = 0xFF64748B,
+        previewKind = PreviewKind.CODE
+    ),
+    SQL(
+        extension = "sql",
+        displayName = "SQL",
+        category = FileCategory.CODE,
+        canEdit = true,
+        mimeType = "application/sql",
+        badgeColor = 0xFF0D9488,
+        previewKind = PreviewKind.CODE,
+        aliasMimeTypes = setOf("text/x-sql")
+    ),
+    KOTLIN(
+        extension = "kt",
+        displayName = "Kotlin",
+        category = FileCategory.CODE,
+        canEdit = true,
+        mimeType = "text/x-kotlin",
+        badgeColor = 0xFF9333EA,
+        previewKind = PreviewKind.CODE
+    ),
+    JAVA(
+        extension = "java",
+        displayName = "Java",
+        category = FileCategory.CODE,
+        canEdit = true,
+        mimeType = "text/x-java-source",
+        badgeColor = 0xFFDC2626,
+        previewKind = PreviewKind.CODE,
+        aliasMimeTypes = setOf("text/x-java")
+    ),
+    PYTHON(
+        extension = "py",
+        displayName = "Python",
+        category = FileCategory.CODE,
+        canEdit = true,
+        mimeType = "text/x-python",
+        badgeColor = 0xFF3B82F6,
+        previewKind = PreviewKind.CODE,
+        aliasExtensions = setOf("pyw"),
+        aliasMimeTypes = setOf("application/x-python-code")
+    ),
+    JAVASCRIPT(
+        extension = "js",
+        displayName = "JS",
+        category = FileCategory.CODE,
+        canEdit = true,
+        mimeType = "application/javascript",
+        badgeColor = 0xFFEAB308,
+        previewKind = PreviewKind.CODE,
+        aliasMimeTypes = setOf("text/javascript", "application/x-javascript")
+    ),
+    TYPESCRIPT(
+        extension = "ts",
+        displayName = "TS",
+        category = FileCategory.CODE,
+        canEdit = true,
+        mimeType = "application/typescript",
+        badgeColor = 0xFF3B82F6,
+        previewKind = PreviewKind.CODE,
+        aliasMimeTypes = setOf("text/typescript")
+    ),
+    CPP(
+        extension = "cpp",
+        displayName = "C++",
+        category = FileCategory.CODE,
+        canEdit = true,
+        mimeType = "text/x-c++src",
+        badgeColor = 0xFF0284C7,
+        previewKind = PreviewKind.CODE,
+        aliasExtensions = setOf("c", "h", "hpp"),
+        aliasMimeTypes = setOf("text/x-csrc", "text/x-c++hdr", "text/x-chdr")
+    ),
+    CSHARP(
+        extension = "cs",
+        displayName = "C#",
+        category = FileCategory.CODE,
+        canEdit = true,
+        mimeType = "text/x-csharp",
+        badgeColor = 0xFF0D9488,
+        previewKind = PreviewKind.CODE
+    ),
 
     // Images
-    PNG("png", "PNG", FileCategory.IMAGES, false, "image/png", 0xFF06B6D4),
-    JPG("jpg", "JPG", FileCategory.IMAGES, false, "image/jpeg", 0xFF0EA5E9),
-    JPEG("jpeg", "JPEG", FileCategory.IMAGES, false, "image/jpeg", 0xFF0EA5E9),
-    WEBP("webp", "WEBP", FileCategory.IMAGES, false, "image/webp", 0xFF14B8A6),
-    GIF("gif", "GIF", FileCategory.IMAGES, false, "image/gif", 0xFF6366F1),
-    BMP("bmp", "BMP", FileCategory.IMAGES, false, "image/bmp", 0xFF0891B2),
-    SVG("svg", "SVG", FileCategory.IMAGES, false, "image/svg+xml", 0xFFA855F7),
+    PNG(
+        extension = "png",
+        displayName = "PNG",
+        category = FileCategory.IMAGES,
+        canEdit = false,
+        mimeType = "image/png",
+        badgeColor = 0xFF06B6D4,
+        previewKind = PreviewKind.IMAGE,
+        aliasMimeTypes = setOf("image/x-png")
+    ),
+    JPG(
+        extension = "jpg",
+        displayName = "JPG",
+        category = FileCategory.IMAGES,
+        canEdit = false,
+        mimeType = "image/jpeg",
+        badgeColor = 0xFF0EA5E9,
+        previewKind = PreviewKind.IMAGE,
+        aliasMimeTypes = setOf("image/jpg")
+    ),
+    JPEG(
+        extension = "jpeg",
+        displayName = "JPEG",
+        category = FileCategory.IMAGES,
+        canEdit = false,
+        mimeType = "image/jpeg",
+        badgeColor = 0xFF0EA5E9,
+        previewKind = PreviewKind.IMAGE
+    ),
+    WEBP(
+        extension = "webp",
+        displayName = "WEBP",
+        category = FileCategory.IMAGES,
+        canEdit = false,
+        mimeType = "image/webp",
+        badgeColor = 0xFF14B8A6,
+        previewKind = PreviewKind.IMAGE
+    ),
+    GIF(
+        extension = "gif",
+        displayName = "GIF",
+        category = FileCategory.IMAGES,
+        canEdit = false,
+        mimeType = "image/gif",
+        badgeColor = 0xFF6366F1,
+        previewKind = PreviewKind.IMAGE
+    ),
+    BMP(
+        extension = "bmp",
+        displayName = "BMP",
+        category = FileCategory.IMAGES,
+        canEdit = false,
+        mimeType = "image/bmp",
+        badgeColor = 0xFF0891B2,
+        previewKind = PreviewKind.IMAGE,
+        aliasMimeTypes = setOf("image/x-ms-bmp")
+    ),
+    SVG(
+        extension = "svg",
+        displayName = "SVG",
+        category = FileCategory.IMAGES,
+        canEdit = false,
+        mimeType = "image/svg+xml",
+        badgeColor = 0xFFA855F7,
+        previewKind = PreviewKind.SVG
+    ),
 
     // Fallback
-    UNKNOWN("", "File", FileCategory.ALL, false, "application/octet-stream", 0xFF64748B);
+    UNKNOWN(
+        extension = "",
+        displayName = "File",
+        category = FileCategory.ALL,
+        canEdit = false,
+        mimeType = "application/octet-stream",
+        badgeColor = 0xFF64748B,
+        previewKind = PreviewKind.UNSUPPORTED
+    );
+
+    val allExtensions: Set<String>
+        get() = if (extension.isEmpty()) emptySet() else setOf(extension) + aliasExtensions
 
     companion object {
+        private val byExtension: Map<String, FileType> = buildMap {
+            FileType.entries.forEach { type ->
+                if (type != UNKNOWN && type.extension.isNotEmpty()) {
+                    put(type.extension.lowercase(), type)
+                    type.aliasExtensions.forEach { alias -> put(alias.lowercase(), type) }
+                }
+            }
+        }
+
+        private val byMimeType: Map<String, FileType> = buildMap {
+            FileType.entries.forEach { type ->
+                if (type != UNKNOWN) {
+                    putIfAbsent(type.mimeType.lowercase(), type)
+                    type.aliasMimeTypes.forEach { alias -> putIfAbsent(alias.lowercase(), type) }
+                }
+            }
+        }
+
         fun fromFileName(fileName: String): FileType {
             val ext = fileName.substringAfterLast('.', "").lowercase()
-            return fromExtension(ext)
+            return if (ext.isEmpty()) UNKNOWN else fromExtension(ext)
         }
 
         fun fromExtension(ext: String): FileType {
-            return entries.firstOrNull { it.extension.equals(ext, ignoreCase = true) }
-                ?: when (ext.lowercase()) {
-                    "htm" -> HTML
-                    "markdown" -> MD
-                    "text" -> TXT
-                    "pyw" -> PYTHON
-                    "c", "h", "hpp" -> CPP
-                    else -> UNKNOWN
-                }
+            if (ext.isBlank()) return UNKNOWN
+            return byExtension[ext.trim().lowercase()] ?: UNKNOWN
         }
 
         fun fromMimeType(mimeType: String?): FileType {
             val normalized = normalizeMimeType(mimeType) ?: return UNKNOWN
-            return when (normalized) {
-                "image/png", "image/x-png" -> PNG
-                "image/jpeg", "image/jpg" -> JPG
-                "image/webp" -> WEBP
-                "image/gif" -> GIF
-                "image/bmp", "image/x-ms-bmp" -> BMP
-                "image/svg+xml" -> SVG
-                "application/pdf" -> PDF
-                "text/plain" -> TXT
-                "text/markdown", "text/x-markdown" -> MD
-                "text/csv", "text/comma-separated-values" -> CSV
-                "application/json", "text/json" -> JSON
-                "text/html" -> HTML
-                "application/xml", "text/xml" -> XML
-                else -> entries.firstOrNull {
-                    it != UNKNOWN && it.mimeType.equals(normalized, ignoreCase = true)
-                } ?: UNKNOWN
-            }
+            return byMimeType[normalized] ?: UNKNOWN
         }
 
         fun resolve(fileName: String, mimeType: String? = null): FileType {
@@ -124,6 +364,28 @@ enum class FileType(
                 ?.trim()
                 ?.lowercase()
                 ?.takeIf { it.isNotBlank() }
+        }
+
+        fun supportedMimeTypes(): Array<String> {
+            return entries
+                .asSequence()
+                .filter { it != UNKNOWN }
+                .flatMap { sequenceOf(it.mimeType) + it.aliasMimeTypes.asSequence() }
+                .distinct()
+                .toList()
+                .toTypedArray()
+        }
+
+        fun supportedExtensions(): Set<String> = byExtension.keys
+
+        fun editableExtensions(): Set<String> {
+            return byExtension
+                .filterValues { it.canEdit }
+                .keys
+        }
+
+        fun isEditable(fileName: String, mimeType: String? = null): Boolean {
+            return resolve(fileName, mimeType).canEdit
         }
     }
 }

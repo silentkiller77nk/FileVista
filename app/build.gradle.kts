@@ -4,15 +4,28 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val releaseKeystorePath = System.getenv("FILEVISTA_KEYSTORE_PATH")
+    ?: providers.gradleProperty("FILEVISTA_KEYSTORE_PATH").orNull
+val releaseKeystorePass = System.getenv("FILEVISTA_KEYSTORE_PASS")
+    ?: providers.gradleProperty("FILEVISTA_KEYSTORE_PASS").orNull
+val releaseKeyAlias = System.getenv("FILEVISTA_KEY_ALIAS")
+    ?: providers.gradleProperty("FILEVISTA_KEY_ALIAS").orNull
+val releaseKeyPass = System.getenv("FILEVISTA_KEY_PASS")
+    ?: providers.gradleProperty("FILEVISTA_KEY_PASS").orNull
+val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
+    !releaseKeystorePass.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPass.isNullOrBlank()
+
 android {
     namespace = "com.filevista.app"
-    compileSdk = 35
-    buildToolsVersion = "35.0.0"
+    compileSdk = 36
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "com.filevista.app"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
 
@@ -22,9 +35,24 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            if (hasReleaseSigning) {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePass
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPass
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -48,6 +76,21 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "DebugProbesKt.bin"
+        }
+    }
+}
+
+tasks.matching {
+    it.name == "assembleRelease" || it.name == "packageRelease" || it.name == "bundleRelease"
+}.configureEach {
+    doFirst {
+        val keystorePath = releaseKeystorePath
+        if (!hasReleaseSigning || keystorePath == null || !project.file(keystorePath).isFile) {
+            throw GradleException(
+                "Release signing credentials (FILEVISTA_KEYSTORE_PATH/PASS, FILEVISTA_KEY_ALIAS/PASS) " +
+                    "must be configured to build a release artifact."
+            )
         }
     }
 }

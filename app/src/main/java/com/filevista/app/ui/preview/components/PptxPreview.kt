@@ -14,14 +14,24 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.filevista.app.R
 import com.filevista.app.data.preview.PptxParser
 import com.filevista.app.data.preview.PreviewContent
+import com.filevista.app.ui.TestTags
 
 @Composable
 fun PptxPreview(content: PreviewContent.Pptx, modifier: Modifier = Modifier) {
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag(TestTags.PREVIEW_PPTX)
+    ) {
         SelectionContainer(
             modifier = Modifier
                 .weight(1f)
@@ -32,7 +42,7 @@ fun PptxPreview(content: PreviewContent.Pptx, modifier: Modifier = Modifier) {
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(content.slides) { slide ->
+                items(content.slides, key = { it.slideNumber }) { slide ->
                     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier
@@ -41,13 +51,18 @@ fun PptxPreview(content: PreviewContent.Pptx, modifier: Modifier = Modifier) {
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Slide ${slide.slideNumber} of ${content.slides.size}",
+                                text = stringResource(
+                                    R.string.preview_pptx_slide_header,
+                                    slide.slideNumber,
+                                    content.slides.size
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.semantics { heading() }
                             )
                             if (slide.groups.isEmpty()) {
                                 Text(
-                                    text = "No text on this slide.",
+                                    text = stringResource(R.string.preview_pptx_empty_slide),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -70,7 +85,7 @@ fun PptxPreview(content: PreviewContent.Pptx, modifier: Modifier = Modifier) {
         }
         if (content.truncated) {
             Text(
-                text = "Presentation preview limited to the first ${PptxParser.DEFAULT_MAX_SLIDES} slides.",
+                text = stringResource(R.string.preview_pptx_truncated, PptxParser.DEFAULT_MAX_SLIDES),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)

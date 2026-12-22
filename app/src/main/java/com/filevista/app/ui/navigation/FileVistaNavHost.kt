@@ -4,16 +4,21 @@ import android.content.ActivityNotFoundException
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -34,7 +39,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.filevista.app.R
 import com.filevista.app.data.SafFileRepository
+import com.filevista.app.data.editor.EditorRecoveryStore
+import com.filevista.app.data.editor.PendingEditorBackup
 import com.filevista.app.data.editor.TextEditorRepository
 import com.filevista.app.data.model.FileCategory
 import com.filevista.app.data.model.FileItem
@@ -57,17 +65,38 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun FileVistaNavHost(
-    initialViewUri: Uri? = null
+    initialViewUri: Uri? = null,
+    incomingViewRequestId: Long = 0L
 ) {
     val context = LocalContext.current
     val repository = remember(context) { SafFileRepository(context.applicationContext) }
+    val recoveryStore = remember(context) {
+        EditorRecoveryStore.forAppFilesDir(context.applicationContext.filesDir)
+    }
     val navController = rememberNavController()
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val recentFiles = remember { mutableStateListOf<FileItem>() }
     val favoriteFiles = remember { mutableStateListOf<FileItem>() }
-    var handledInitialView by rememberSaveable { mutableStateOf(false) }
+    // Phase 6B-2 (S1-C): only true once the initial library load has finished, so the
+    // Home empty card cannot flash "No recent files found" on cold start.
+    var isLibraryLoaded by remember { mutableStateOf(false) }
+    var handledViewKey by rememberSaveable { mutableStateOf<String?>(null) }
     var externalPreviewFile by remember { mutableStateOf<FileItem?>(null) }
+    var pendingRecoveryBackups by remember {
+        mutableStateOf<List<PendingEditorBackup>>(emptyList())
+    }
+    var showRecoveryDialog by rememberSaveable { mutableStateOf(false) }
+    var recoveryDialogDismissed by rememberSaveable { mutableStateOf(false) }
+
+    val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
+    val showBottomBar = currentRoute != null &&
+        !currentRoute.startsWith("preview/") &&
+        !currentRoute.startsWith("editor/")
+
+    LaunchedEffect(currentRoute) {
+        snackbarHostState.currentSnackbarData?.dismiss()
+    }
 
     suspend fun reloadLists() {
         val (recents, favorites) = withContext(Dispatchers.IO) {
@@ -77,24 +106,81 @@ fun FileVistaNavHost(
         recentFiles.addAll(recents)
         favoriteFiles.clear()
         favoriteFiles.addAll(favorites)
+        isLibraryLoaded = true
+    }
+
+    fun navigateToPreview(uriString: String) {
+        val currentlyPreviewing = navController.currentBackStackEntry?.destination?.route
+            ?.startsWith("preview/") == true
+        navController.navigate(Screen.route(Screen.Preview(uriString))) {
+            if (currentlyPreviewing) {
+                popUpTo(ROUTE_PREVIEW_PATTERN) { inclusive = true }
+            }
+            launchSingleTop = true
+        }
+    }
+
+    fun navigateToTab(route: String, restore: Boolean) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = restore
+        }
+    }
+
+    fun resolveFallbackFile(uriString: String): FileItem {
+        val parsedUri = Uri.parse(uriString)
+        val fallbackName = parsedUri.lastPathSegment?.substringAfterLast('/')
+            ?.takeIf { it.isNotBlank() } ?: context.getString(R.string.default_document_name)
+        val fallbackMime = try {
+            context.contentResolver.getType(parsedUri)
+        } catch (_: Exception) {
+            null
+        }
+        return FileItem(
+            id = uriString,
+            name = fallbackName,
+            uriString = uriString,
+            fileType = FileType.resolve(fallbackName, fallbackMime),
+            sizeBytes = -1L,
+            lastModified = 0L,
+            mimeType = fallbackMime
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        val pending = withContext(Dispatchers.IO) {
+            recoveryStore.listPendingBackups()
+        }
+        if (pending.isNotEmpty() && !recoveryDialogDismissed) {
+            pendingRecoveryBackups = pending
+            showRecoveryDialog = true
+        }
     }
 
     LaunchedEffect(repository) {
-        reloadLists()
+        // Phase 6B-2 (S1-C): the empty state must never get stuck hidden if the
+        // initial load fails, so the flag is also raised in `finally`.
+        try {
+            reloadLists()
+        } finally {
+            isLibraryLoaded = true
+        }
     }
 
-    LaunchedEffect(initialViewUri) {
-        if (initialViewUri != null && !handledInitialView) {
-            handledInitialView = true
+    val incomingViewKey = initialViewUri?.let { "$incomingViewRequestId:$it" }
+    LaunchedEffect(incomingViewKey) {
+        if (initialViewUri != null && incomingViewKey != null && incomingViewKey != handledViewKey) {
+            handledViewKey = incomingViewKey
             val resolved = withContext(Dispatchers.IO) {
                 repository.resolveTemporaryDocument(initialViewUri)
             }
             if (resolved != null) {
                 externalPreviewFile = resolved
             }
-            navController.navigate(Screen.route(Screen.Preview(initialViewUri.toString()))) {
-                launchSingleTop = true
-            }
+            navigateToPreview(initialViewUri.toString())
         }
     }
 
@@ -103,20 +189,41 @@ fun FileVistaNavHost(
             coroutineScope.launch {
                 val result = withContext(Dispatchers.IO) { repository.importDocuments(uris) }
                 reloadLists()
-                if (previewFirst) {
-                    result.files.firstOrNull()?.let { file ->
-                        navController.navigate(Screen.route(Screen.Preview(file.uriString)))
+                val openedPreview = if (previewFirst) {
+                    val firstImported = result.files.firstOrNull()
+                    if (firstImported != null) {
+                        navigateToPreview(firstImported.uriString)
+                        true
+                    } else {
+                        false
                     }
+                } else {
+                    false
                 }
+                val supportedCount = result.files.count { it.fileType != FileType.UNKNOWN }
+                val hasUnsupported = result.files.any { it.fileType == FileType.UNKNOWN }
                 when {
                     result.inaccessibleCount > 0 -> snackbarHostState.showSnackbar(
-                        "Could not access ${result.inaccessibleCount} selected file(s). Try selecting them again."
+                        message = context.getString(
+                            R.string.snackbar_inaccessible_import,
+                            result.inaccessibleCount
+                        ),
+                        duration = SnackbarDuration.Short
                     )
-                    result.files.any { it.fileType == FileType.UNKNOWN } -> snackbarHostState.showSnackbar(
-                        "Added ${result.files.size} file(s). Some file types are not supported."
+                    hasUnsupported && supportedCount > 0 -> snackbarHostState.showSnackbar(
+                        message = context.getString(
+                            R.string.snackbar_added_with_unsupported,
+                            supportedCount
+                        ),
+                        duration = SnackbarDuration.Short
                     )
-                    result.files.isNotEmpty() -> snackbarHostState.showSnackbar(
-                        "Added ${result.files.size} file(s)."
+                    hasUnsupported && !openedPreview -> snackbarHostState.showSnackbar(
+                        message = context.getString(R.string.details_unsupported),
+                        duration = SnackbarDuration.Short
+                    )
+                    supportedCount > 0 && !openedPreview -> snackbarHostState.showSnackbar(
+                        message = context.getString(R.string.snackbar_added_files, supportedCount),
+                        duration = SnackbarDuration.Short
                     )
                 }
             }
@@ -136,7 +243,7 @@ fun FileVistaNavHost(
             launch()
         } catch (_: ActivityNotFoundException) {
             coroutineScope.launch {
-                snackbarHostState.showSnackbar("No compatible file picker is available on this device.")
+                snackbarHostState.showSnackbar(context.getString(R.string.snackbar_no_picker))
             }
         }
     }
@@ -146,8 +253,8 @@ fun FileVistaNavHost(
             val accessibleFile = withContext(Dispatchers.IO) { repository.refreshFile(file) }
             if (accessibleFile == null) {
                 val action = snackbarHostState.showSnackbar(
-                    message = "This file is no longer accessible. Choose it again from your device.",
-                    actionLabel = "Remove",
+                    message = context.getString(R.string.snackbar_file_inaccessible),
+                    actionLabel = context.getString(R.string.action_remove),
                     duration = SnackbarDuration.Short
                 )
                 if (action == SnackbarResult.ActionPerformed) {
@@ -160,21 +267,35 @@ fun FileVistaNavHost(
             } else {
                 withContext(Dispatchers.IO) { repository.recordOpenedFile(accessibleFile) }
                 reloadLists()
-                navController.navigate(Screen.route(Screen.Preview(accessibleFile.uriString)))
+                navigateToPreview(accessibleFile.uriString)
             }
         }
     }
 
     val toggleFavorite: (FileItem) -> Unit = { file ->
         coroutineScope.launch {
+            val isCurrentlyFavorite = favoriteFiles.any { it.uriString == file.uriString }
+            if (!isCurrentlyFavorite && recentFiles.none { it.uriString == file.uriString }) {
+                val hasPersisted = withContext(Dispatchers.IO) {
+                    repository.hasPersistedAccess(file.uriString)
+                }
+                if (!hasPersisted) {
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.snackbar_favorite_temporary_denied)
+                    )
+                    return@launch
+                }
+            }
             val nowFavorite = withContext(Dispatchers.IO) { repository.toggleFavorite(file) }
             reloadLists()
             if (nowFavorite) {
-                snackbarHostState.showSnackbar("Added \"${file.name}\" to Favorites.")
+                snackbarHostState.showSnackbar(
+                    context.getString(R.string.snackbar_added_favorite, file.name)
+                )
             } else {
                 val result = snackbarHostState.showSnackbar(
-                    message = "Removed \"${file.name}\" from Favorites.",
-                    actionLabel = "Undo",
+                    message = context.getString(R.string.snackbar_removed_favorite, file.name),
+                    actionLabel = context.getString(R.string.action_undo),
                     duration = SnackbarDuration.Short
                 )
                 if (result == SnackbarResult.ActionPerformed) {
@@ -189,7 +310,9 @@ fun FileVistaNavHost(
         coroutineScope.launch {
             withContext(Dispatchers.IO) { repository.removeRecentFile(file.uriString) }
             reloadLists()
-            snackbarHostState.showSnackbar("Removed \"${file.name}\" from recent files.")
+            snackbarHostState.showSnackbar(
+                context.getString(R.string.snackbar_removed_recent, file.name)
+            )
         }
     }
 
@@ -197,36 +320,49 @@ fun FileVistaNavHost(
         coroutineScope.launch {
             withContext(Dispatchers.IO) { repository.clearRecentFiles() }
             reloadLists()
-            snackbarHostState.showSnackbar("Cleared recent files history.")
+            snackbarHostState.showSnackbar(context.getString(R.string.snackbar_cleared_recents))
         }
     }
 
-    val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
-        ?: Screen.route(Screen.Home)
+    val clearFavorites: () -> Unit = {
+        coroutineScope.launch {
+            withContext(Dispatchers.IO) { repository.clearFavorites() }
+            reloadLists()
+            snackbarHostState.showSnackbar(context.getString(R.string.snackbar_cleared_favorites))
+        }
+    }
+
+    val wipeAllData: () -> Unit = {
+        coroutineScope.launch {
+            withContext(Dispatchers.IO) { repository.clearAll() }
+            reloadLists()
+            snackbarHostState.showSnackbar(context.getString(R.string.snackbar_wiped_library))
+        }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            if (!currentRoute.startsWith("preview/") && !currentRoute.startsWith("editor/")) {
-                BottomNav(
-                    selectedIndex = currentScreenIndex(currentRoute),
-                    onTabSelected = { index ->
-                        val route = when (index) {
-                            0 -> Screen.route(Screen.Home)
-                            1 -> Screen.route(Screen.Files())
-                            2 -> Screen.route(Screen.Favorites)
-                            3 -> Screen.route(Screen.Profile)
-                            else -> return@BottomNav
-                        }
-                        navController.navigate(route) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
+            AnimatedVisibility(
+                visible = showBottomBar,
+                enter = fadeIn(tween(120, delayMillis = 160)),
+                exit = fadeOut(tween(80))
+            ) {
+                currentRoute?.let { activeRoute ->
+                    BottomNav(
+                        selectedIndex = currentScreenIndex(activeRoute),
+                        onTabSelected = { index ->
+                            val destination = when (index) {
+                                0 -> Screen.route(Screen.Home)
+                                1 -> Screen.route(Screen.Files())
+                                2 -> Screen.route(Screen.Favorites)
+                                3 -> Screen.route(Screen.Profile)
+                                else -> return@BottomNav
                             }
-                            launchSingleTop = true
-                            restoreState = true
+                            navigateToTab(destination, restore = true)
                         }
-                    }
-                )
+                    )
+                }
             }
         }
     ) { paddingValues ->
@@ -237,24 +373,26 @@ fun FileVistaNavHost(
             exitTransition = { fadeOut(animationSpec = tween(180)) },
             modifier = Modifier
                 .fillMaxSize()
+                .consumeWindowInsets(paddingValues)
                 .padding(paddingValues)
         ) {
             composable(Screen.route(Screen.Home)) {
                 HomeScreen(
                     onFileSelected = openFilePreview,
                     onCategorySelected = { category ->
-                        navController.navigate(Screen.route(Screen.Files(category.name)))
+                        navigateToTab(Screen.route(Screen.Files(category.name)), restore = false)
                     },
                     recentFiles = recentFiles,
                     onOpenFile = {
-                        launchPicker { singleDocumentPicker.launch(SUPPORTED_MIME_TYPES) }
+                        launchPicker { singleDocumentPicker.launch(arrayOf("*/*")) }
                     },
                     onBrowse = {
-                        navController.navigate(Screen.route(Screen.Files()))
+                        navigateToTab(Screen.route(Screen.Files()), restore = true)
                     },
                     onToggleFavorite = toggleFavorite,
                     onRemoveRecent = removeRecentFile,
-                    onClearRecent = clearRecentFiles
+                    onClearRecent = clearRecentFiles,
+                    isLibraryLoaded = isLibraryLoaded
                 )
             }
             composable(
@@ -273,7 +411,7 @@ fun FileVistaNavHost(
                     files = recentFiles,
                     initialCategory = category,
                     onSelectFiles = {
-                        launchPicker { multipleDocumentPicker.launch(SUPPORTED_MIME_TYPES) }
+                        launchPicker { multipleDocumentPicker.launch(arrayOf("*/*")) }
                     },
                     onFileClick = openFilePreview,
                     onToggleFavorite = toggleFavorite,
@@ -282,37 +420,19 @@ fun FileVistaNavHost(
                 )
             }
             composable(
-                route = "preview/{documentUri}",
+                route = ROUTE_PREVIEW_PATTERN,
                 arguments = listOf(navArgument("documentUri") { type = NavType.StringType })
             ) { backStackEntry ->
                 val uriString = backStackEntry.arguments?.getString("documentUri").orEmpty()
                 val file = recentFiles.firstOrNull { it.uriString == uriString }
                     ?: favoriteFiles.firstOrNull { it.uriString == uriString }
                     ?: externalPreviewFile?.takeIf { it.uriString == uriString }
-                    ?: run {
-                        val parsedUri = Uri.parse(uriString)
-                        val fallbackName = parsedUri.lastPathSegment?.substringAfterLast('/')
-                            ?.takeIf { it.isNotBlank() } ?: "Document"
-                        val fallbackMime = try {
-                            context.contentResolver.getType(parsedUri)
-                        } catch (_: Exception) {
-                            null
-                        }
-                        FileItem(
-                            id = uriString,
-                            name = fallbackName,
-                            uriString = uriString,
-                            fileType = FileType.resolve(fallbackName, fallbackMime),
-                            sizeBytes = -1,
-                            lastModified = 0,
-                            mimeType = fallbackMime
-                        )
-                    }
+                    ?: resolveFallbackFile(uriString)
                 val isFav = favoriteFiles.any { it.uriString == uriString }
-                val factory = remember(uriString, file) {
+                val factory = remember(uriString) {
                     FilePreviewViewModelFactory(
                         file = file,
-                        repository = FilePreviewRepository(context.contentResolver),
+                        repository = FilePreviewRepository(context.applicationContext.contentResolver),
                         refreshMetadata = { item -> repository.refreshFile(item) }
                     )
                 }
@@ -332,40 +452,44 @@ fun FileVistaNavHost(
                 FilePreviewScreen(
                     viewModel = previewViewModel,
                     onBack = { navController.popBackStack() },
-                    onEdit = { navController.navigate(Screen.route(Screen.Editor(uriString))) },
+                    onEdit = {
+                        navController.navigate(Screen.route(Screen.Editor(uriString))) {
+                            launchSingleTop = true
+                        }
+                    },
                     isFavorite = isFav,
-                    onToggleFavorite = { toggleFavorite(file) }
+                    onToggleFavorite = { toggleFavorite(previewViewModel.file) }
                 )
             }
             composable(
-                route = "editor/{documentUri}",
+                route = ROUTE_EDITOR_PATTERN,
                 arguments = listOf(navArgument("documentUri") { type = NavType.StringType })
             ) { backStackEntry ->
                 val uriString = backStackEntry.arguments?.getString("documentUri").orEmpty()
                 val file = recentFiles.firstOrNull { it.uriString == uriString }
                     ?: favoriteFiles.firstOrNull { it.uriString == uriString }
-                    ?: FileItem(
-                        id = uriString,
-                        name = Uri.parse(uriString).lastPathSegment ?: "Document.txt",
-                        uriString = uriString,
-                        fileType = FileType.fromFileName(Uri.parse(uriString).lastPathSegment.orEmpty()),
-                        sizeBytes = -1,
-                        lastModified = 0
-                    )
-                val factory = remember(uriString, file) {
+                    ?: externalPreviewFile?.takeIf { it.uriString == uriString }
+                    ?: resolveFallbackFile(uriString)
+                val factory = remember(uriString) {
+                    // FV-001: attach the app-private recovery store so every save
+                    // durably stages the original bytes before overwriting.
                     TextEditorViewModelFactory(
                         file,
-                        TextEditorRepository(context.contentResolver)
+                        TextEditorRepository(
+                            context.applicationContext.contentResolver,
+                            recoveryStore = recoveryStore
+                        )
                     )
                 }
                 val editorViewModel: TextEditorViewModel = viewModel(
                     key = "editor:$uriString",
                     factory = factory
                 )
+                // Save a Copy is text-only. A stable, widely supported MIME
+                // avoids stale per-file contracts and provider-specific MIME
+                // limitations (notably application/json on real devices).
                 val createDocument = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.CreateDocument(
-                        if (file.fileType == FileType.MD) "text/markdown" else "text/plain"
-                    ),
+                    contract = ActivityResultContracts.CreateDocument("text/plain"),
                     onResult = { uri -> uri?.let { editorViewModel.saveAs(it.toString()) } }
                 )
                 TextEditorScreen(
@@ -386,7 +510,7 @@ fun FileVistaNavHost(
                                 navController.navigate(
                                     Screen.route(Screen.Preview(savedFile.uriString))
                                 ) {
-                                    popUpTo("editor/{documentUri}") { inclusive = true }
+                                    popUpTo(ROUTE_EDITOR_PATTERN) { inclusive = true }
                                     launchSingleTop = true
                                 }
                             } else {
@@ -404,7 +528,7 @@ fun FileVistaNavHost(
                     onFileClick = openFilePreview,
                     onToggleFavorite = toggleFavorite,
                     onBrowseFiles = {
-                        navController.navigate(Screen.route(Screen.Files()))
+                        navigateToTab(Screen.route(Screen.Files()), restore = true)
                     }
                 )
             }
@@ -412,10 +536,65 @@ fun FileVistaNavHost(
                 ProfileScreen(
                     recentCount = recentFiles.size,
                     favoritesCount = favoriteFiles.size,
-                    onClearRecentFiles = clearRecentFiles
+                    onClearRecentFiles = clearRecentFiles,
+                    onClearFavorites = clearFavorites,
+                    onWipeAllData = wipeAllData
                 )
             }
         }
+    }
+
+    val recoveryDialogBackup = pendingRecoveryBackups.firstOrNull()
+    if (showRecoveryDialog && recoveryDialogBackup != null) {
+        val additionalBackupCount = pendingRecoveryBackups.size - 1
+        AlertDialog(
+            onDismissRequest = {
+                showRecoveryDialog = false
+                recoveryDialogDismissed = true
+            },
+            title = { Text("Interrupted Save Detected") },
+            text = {
+                Text(
+                    buildString {
+                        append("A safety backup for ")
+                        append(recoveryDialogBackup.fileName)
+                        append(" exists from an interrupted save.")
+                        if (additionalBackupCount > 0) {
+                            append(" + ")
+                            append(additionalBackupCount)
+                            append(" more")
+                            append(if (additionalBackupCount == 1) " backup is" else " backups are")
+                            append(" waiting.")
+                        }
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRecoveryDialog = false
+                        recoveryDialogDismissed = true
+                        navController.navigate(
+                            Screen.route(Screen.Editor(recoveryDialogBackup.uriString))
+                        ) {
+                            launchSingleTop = true
+                        }
+                    }
+                ) {
+                    Text("Open to Recover")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showRecoveryDialog = false
+                        recoveryDialogDismissed = true
+                    }
+                ) {
+                    Text("Remind Me Later")
+                }
+            }
+        )
     }
 }
 
@@ -426,8 +605,5 @@ private fun currentScreenIndex(route: String): Int = when {
     else -> 1
 }
 
-private val SUPPORTED_MIME_TYPES = FileType.entries
-    .filter { it != FileType.UNKNOWN }
-    .map { it.mimeType }
-    .distinct()
-    .toTypedArray()
+private const val ROUTE_PREVIEW_PATTERN = "preview/{documentUri}"
+private const val ROUTE_EDITOR_PATTERN = "editor/{documentUri}"

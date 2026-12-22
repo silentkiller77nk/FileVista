@@ -53,12 +53,40 @@ class EditorTextStateTest {
         )
         assertEquals(
             EditorSaveValidation.UNSUPPORTED_TYPE,
-            TextEditorValidation.validate("notes.markdown", "read only")
+            TextEditorValidation.validate("deck.pptx", "not editable")
         )
         assertEquals(
             EditorSaveValidation.UNSUPPORTED_TYPE,
-            TextEditorValidation.validate("notes.text", "read only")
+            TextEditorValidation.validate("photo.png", "not editable")
         )
+        assertEquals(
+            EditorSaveValidation.UNSUPPORTED_TYPE,
+            TextEditorValidation.validate("vector.svg", "not editable")
+        )
+        assertEquals(
+            EditorSaveValidation.VALID,
+            TextEditorValidation.validate("notes.markdown", "editable markdown")
+        )
+        assertEquals(
+            EditorSaveValidation.VALID,
+            TextEditorValidation.validate("notes.text", "editable text")
+        )
+        listOf(
+            "txt", "text", "md", "markdown", "csv", "json", "xml",
+            "html", "htm", "css", "log", "sql", "kt", "java",
+            "py", "pyw", "js", "ts", "cpp", "c", "h", "hpp", "cs"
+        ).forEach { ext ->
+            assertEquals(
+                "Expected .$ext to be editable",
+                EditorSaveValidation.VALID,
+                TextEditorValidation.validate("sample.$ext", "content")
+            )
+            assertEquals(
+                "Expected .$ext Save As name to be valid",
+                EditorSaveValidation.VALID,
+                TextEditorValidation.validateSaveAsName("copy.$ext")
+            )
+        }
         assertEquals(
             EditorSaveValidation.UNSUPPORTED_TYPE,
             TextEditorValidation.validateSaveAsName("copy.pdf")

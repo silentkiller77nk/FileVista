@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,17 +20,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filevista.app.R
 import com.filevista.app.data.model.FileCategory
-import com.filevista.app.ui.theme.FileVistaPurple
+import com.filevista.app.ui.TestTags
 
 @Composable
 fun CategoryCard(
@@ -50,18 +51,31 @@ fun CategoryCard(
     }
 
     val cardColor by animateColorAsState(
-        targetValue = if (selected) FileVistaPurple else MaterialTheme.colorScheme.surface,
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
         label = "categoryCardColor"
     )
-    val textColor = if (selected) FileVistaPurple else MaterialTheme.colorScheme.onSurface
-    val iconTint = if (selected) Color.White else FileVistaPurple
+    val textColor = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val iconTint = if (selected) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
 
     Column(
         modifier = modifier
-            .width(80.dp)
+            .widthIn(min = 84.dp, max = 116.dp)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 6.dp)
+            .testTag(TestTags.categoryCard(category.name)),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
@@ -73,14 +87,18 @@ fun CategoryCard(
                 )
                 .border(
                     width = 1.dp,
-                    color = if (selected) FileVistaPurple else MaterialTheme.colorScheme.outline,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outline
+                    },
                     shape = RoundedCornerShape(16.dp)
                 ),
             contentAlignment = Alignment.Center
         ) {
             Image(
                 imageVector = icon,
-                contentDescription = label,
+                contentDescription = null,
                 modifier = Modifier.size(24.dp),
                 colorFilter = ColorFilter.tint(iconTint)
             )
@@ -91,7 +109,7 @@ fun CategoryCard(
             style = MaterialTheme.typography.labelMedium,
             color = textColor,
             textAlign = TextAlign.Center,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
         )

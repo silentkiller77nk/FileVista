@@ -1,40 +1,42 @@
 package com.filevista.app.ui.preview.components
 
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.filevista.app.R
 import com.filevista.app.data.preview.PreviewContent
 import com.filevista.app.data.preview.XlsxParser
+import com.filevista.app.ui.TestTags
 
 @Composable
 fun XlsxPreview(content: PreviewContent.Xlsx, modifier: Modifier = Modifier) {
-    var selectedSheetIndex by remember(content) { mutableIntStateOf(0) }
+    val sheetSignature = content.sheets.joinToString("|") { it.name }
+    var selectedSheetIndex by rememberSaveable(sheetSignature) { mutableIntStateOf(0) }
     val safeIndex = selectedSheetIndex.coerceIn(0, (content.sheets.size - 1).coerceAtLeast(0))
     val activeSheet = content.sheets.getOrNull(safeIndex)
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag(TestTags.PREVIEW_XLSX_TABLE)
+    ) {
         if (content.sheets.size > 1) {
             ScrollableTabRow(
                 selectedTabIndex = safeIndex,
@@ -44,7 +46,13 @@ fun XlsxPreview(content: PreviewContent.Xlsx, modifier: Modifier = Modifier) {
                     Tab(
                         selected = index == safeIndex,
                         onClick = { selectedSheetIndex = index },
-                        text = { Text(sheet.name, maxLines = 1) }
+                        text = {
+                            Text(
+                                text = sheet.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     )
                 }
             }
@@ -65,52 +73,30 @@ fun XlsxPreview(content: PreviewContent.Xlsx, modifier: Modifier = Modifier) {
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "This sheet is empty.",
+                    text = stringResource(R.string.preview_xlsx_empty_sheet),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState())
-                    .verticalScroll(rememberScrollState())
-            ) {
-                activeSheet.rows.forEachIndexed { rowIndex, row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                        row.forEach { cell ->
-                            Surface(
-                                modifier = Modifier.width(160.dp),
-                                color = if (rowIndex == 0) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surface
-                                }
-                            ) {
-                                Text(
-                                    text = cell,
-                                    modifier = Modifier
-                                        .width(160.dp)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    maxLines = 3,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontWeight = if (rowIndex == 0) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            VirtualizedTableGrid(
+                rows = activeSheet.rows,
+                modifier = Modifier.weight(1f)
+            )
         }
 
         val limitMessages = buildList {
             if (content.sheetsTruncated) {
-                add("Showing first ${content.sheets.size} sheets.")
+                add(stringResource(R.string.preview_xlsx_sheets_truncated, content.sheets.size))
             }
             if (activeSheet?.truncated == true) {
-                add("Sheet preview limited to ${XlsxParser.DEFAULT_MAX_ROWS} rows and ${XlsxParser.DEFAULT_MAX_COLUMNS} columns.")
+                add(
+                    stringResource(
+                        R.string.preview_xlsx_rows_truncated,
+                        XlsxParser.DEFAULT_MAX_ROWS,
+                        XlsxParser.DEFAULT_MAX_COLUMNS
+                    )
+                )
             }
         }
         if (limitMessages.isNotEmpty()) {

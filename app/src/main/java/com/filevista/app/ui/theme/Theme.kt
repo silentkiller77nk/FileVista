@@ -1,23 +1,71 @@
 package com.filevista.app.ui.theme
 
+import android.app.Activity
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-// ============================================================================
-// Color schemes
-// ============================================================================
+enum class ThemePreference {
+    SYSTEM,
+    LIGHT,
+    DARK
+}
+
+@Stable
+class ThemeController internal constructor(
+    initialPreference: ThemePreference = ThemePreference.SYSTEM,
+    private val onPersist: (ThemePreference) -> Unit = {}
+) {
+    var preference by mutableStateOf(initialPreference)
+        private set
+
+    fun updatePreference(newPreference: ThemePreference) {
+        preference = newPreference
+        onPersist(newPreference)
+    }
+
+    internal fun restorePreference(loaded: ThemePreference) {
+        preference = loaded
+    }
+}
+
+val LocalThemeController = compositionLocalOf { ThemeController() }
+
+private const val THEME_PREFS_NAME = "filevista_ui_prefs"
+private const val THEME_PREF_KEY = "theme_preference"
 
 private val LightFileVistaColors = lightColorScheme(
     primary = FileVistaPurple,
@@ -26,30 +74,40 @@ private val LightFileVistaColors = lightColorScheme(
     background = SurfaceLight,
     onPrimary = Color.White,
     onSecondary = Color.White,
+    primaryContainer = PrimaryContainerLight,
+    onPrimaryContainer = OnPrimaryContainerLight,
     onSurface = OnSurfaceLight,
     onSurfaceVariant = OnSurfaceVariantLight,
-    error = Color(0xFFEF4444.toInt()),
-    outline = Color(0xFFE5E7EB.toInt()),
+    error = ErrorLight,
+    onError = Color.White,
+    outline = Color(0xFFD1D5DB),
     surfaceContainerHighest = SurfaceElevatedLight
 )
 
 private val DarkFileVistaColors = darkColorScheme(
-    primary = FileVistaPurple,
-    secondary = FileVistaBlue,
+    primary = FileVistaPurpleLight,
+    secondary = FileVistaBlueLight,
     surface = SurfaceCardDark,
     background = SurfaceDark,
-    onPrimary = Color.White,
-    onSecondary = Color.White,
+    onPrimary = Color(0xFF16133B),
+    onSecondary = Color(0xFF091B33),
+    primaryContainer = PrimaryContainerDark,
+    onPrimaryContainer = OnPrimaryContainerDark,
     onSurface = OnSurfaceDark,
     onSurfaceVariant = OnSurfaceVariantDark,
-    error = Color(0xFFFF6B6B.toInt()),
-    outline = Color(0xFF2A2A40.toInt()),
-    surfaceContainerHighest = SurfaceElevatedDark
+    error = ErrorDark,
+    onError = Color(0xFF2E0808),
+    outline = Color(0xFF343452),
+    // Phase 6B-2 (S2-A): explicit dark surface-container tokens so no component can
+    // fall back to the light defaults (white) in dark mode.
+    surfaceContainerLowest = Color(0xFF0A0A13),
+    surfaceContainerLow = Color(0xFF131320),
+    surfaceContainer = SurfaceCardDark,
+    surfaceContainerHigh = Color(0xFF1E1E31),
+    surfaceContainerHighest = SurfaceElevatedDark,
+    surfaceDim = Color(0xFF0C0C16),
+    surfaceBright = Color(0xFF35354E)
 )
-
-// ============================================================================
-// Typography
-// ============================================================================
 
 val FileVistaTypography = Typography(
     displayLarge = TextStyle(
@@ -109,37 +167,69 @@ val FileVistaTypography = Typography(
     )
 )
 
-// ============================================================================
-// Shape
-// ============================================================================
-
 val FileVistaShapes = Shapes(
     small = RoundedCornerShape(8.dp),
     medium = RoundedCornerShape(16.dp),
     large = RoundedCornerShape(28.dp)
 )
 
-// ============================================================================
-// Theme composables
-// ============================================================================
-
 @Composable
 fun FileVistaTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean? = null,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkFileVistaColors else LightFileVistaColors
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = FileVistaTypography,
-        shapes = FileVistaShapes,
-        content = content
-    )
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val controller = remember(context) {
+        ThemeController { pref ->
+            scope.launch(Dispatchers.IO) {
+                context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(THEME_PREF_KEY, pref.name)
+                    .apply()
+            }
+        }
+    }
+    LaunchedEffect(controller) {
+        val saved = withContext(Dispatchers.IO) {
+            val raw = context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(THEME_PREF_KEY, null)
+            ThemePreference.entries.firstOrNull { it.name == raw } ?: ThemePreference.SYSTEM
+        }
+        controller.restorePreference(saved)
+    }
+
+    val systemDark = isSystemInDarkTheme()
+    val resolvedDark = darkTheme ?: when (controller.preference) {
+        ThemePreference.SYSTEM -> systemDark
+        ThemePreference.LIGHT -> false
+        ThemePreference.DARK -> true
+    }
+
+    val colorScheme = if (resolvedDark) DarkFileVistaColors else LightFileVistaColors
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = !resolvedDark
+            insetsController.isAppearanceLightNavigationBars = !resolvedDark
+        }
+    }
+
+    CompositionLocalProvider(LocalThemeController provides controller) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = FileVistaTypography,
+            shapes = FileVistaShapes,
+            content = content
+        )
+    }
 }
 
 @Composable
 fun FileVistaSurface(
-    modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     Surface(
@@ -151,7 +241,7 @@ fun FileVistaSurface(
 
 @Composable
 fun CardGradient(
-    modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier,
+    modifier: Modifier = Modifier,
     startColor: Color = PrimaryGradientStart,
     endColor: Color = PrimaryGradientEnd,
     content: @Composable () -> Unit

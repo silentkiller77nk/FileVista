@@ -13,33 +13,64 @@ import com.filevista.app.data.model.FileType
 class SafFileRepository(
     context: Context
 ) {
-    private val resolver: ContentResolver = context.contentResolver
-    private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-    private val store = FileLibraryStore(
-        storage = object : KeyValueStorage {
-            override fun getString(key: String): String? = preferences.getString(key, null)
-            override fun putString(key: String, value: String?) {
-                val editor = preferences.edit()
-                if (value == null) editor.remove(key) else editor.putString(key, value)
-                editor.apply()
+    private val appContext: Context = context.applicationContext
+    private val resolver: ContentResolver = appContext.contentResolver
+    private val preferences by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    }
+    private val store by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        FileLibraryStore(
+            storage = object : KeyValueStorage {
+                override fun getString(key: String): String? = preferences.getString(key, null)
+                override fun putString(key: String, value: String?) {
+                    val editor = preferences.edit()
+                    if (value == null) editor.remove(key) else editor.putString(key, value)
+                    editor.apply()
+                }
             }
-        }
-    )
+        )
+    }
 
     fun importDocuments(uris: List<Uri>): ImportResult {
+        val previousRecents = store.loadRecentFiles().map { it.uriString }.toSet()
         var inaccessibleCount = 0
+        val persistedImports = mutableSetOf<String>()
         val imported = uris.mapNotNull { uri ->
-            persistUriPermissions(uri)
-
+            if (!isContentUri(uri)) {
+                inaccessibleCount++
+                return@mapNotNull null
+            }
+            val persisted = persistUriPermissions(uri)
             val item = queryMetadata(uri)
             if (item == null) {
+                if (persisted) {
+                    releaseUriPermissionIfUnused(uri.toString())
+                }
                 inaccessibleCount++
+            } else if (persisted) {
+                persistedImports.add(item.uriString)
             }
             item
         }
 
         if (imported.isNotEmpty()) {
-            store.recordOpenedFiles(imported)
+            // Phase 7B: unsupported files still surface via the preview error + snackbar,
+            // but should not occupy recent-file slots or list entries.
+            val supported = imported.filter { it.fileType != FileType.UNKNOWN }
+            val unsupported = imported.filter { it.fileType == FileType.UNKNOWN }
+            val updatedRecents = store.recordOpenedFiles(supported).map { it.uriString }.toSet()
+            val favoriteUris = store.loadFavorites().map { it.uriString }.toSet()
+            (previousRecents - updatedRecents - favoriteUris).forEach { evictedUri ->
+                releasePersistedPermission(evictedUri)
+            }
+            // Phase 7C: unsupported files are not recorded in the library, so do not leave
+            // orphaned persisted URI grants behind. The unsupported preview route fails
+            // deterministically without streaming the document, so no grant is needed.
+            unsupported.forEach { item ->
+                if (item.uriString in persistedImports) {
+                    releaseUriPermissionIfUnused(item.uriString)
+                }
+            }
         }
         return ImportResult(imported, inaccessibleCount)
     }
@@ -49,27 +80,113 @@ class SafFileRepository(
      * takePersistableUriPermission.
      */
     fun resolveTemporaryDocument(uri: Uri): FileItem? {
-        if (!uri.scheme.equals("content", ignoreCase = true)) return null
+        if (!isContentUri(uri)) return null
         return queryMetadata(uri)
     }
 
     fun loadRecentFiles(): List<FileItem> = store.loadRecentFiles()
 
-    fun recordOpenedFile(file: FileItem): List<FileItem> = store.recordOpenedFile(file)
+    fun recordOpenedFile(file: FileItem): List<FileItem> {
+        val previousRecents = store.loadRecentFiles().map { it.uriString }.toSet()
+        val updated = store.recordOpenedFile(file)
+        val remainingUris = updated.map { it.uriString }.toSet()
+        val favoriteUris = store.loadFavorites().map { it.uriString }.toSet()
+        (previousRecents - remainingUris - favoriteUris).forEach { evictedUri ->
+            releasePersistedPermission(evictedUri)
+        }
+        return updated
+    }
 
-    fun removeRecentFile(uriString: String): List<FileItem> = store.removeRecentFile(uriString)
+    fun removeRecentFile(uriString: String): List<FileItem> {
+        val remaining = store.removeRecentFile(uriString)
+        releaseUriPermissionIfUnused(uriString)
+        return remaining
+    }
 
-    fun clearRecentFiles(): List<FileItem> = store.clearRecentFiles()
+    fun clearRecentFiles(): List<FileItem> {
+        val previous = store.loadRecentFiles().map { it.uriString }.toSet()
+        val favorites = store.loadFavorites().map { it.uriString }.toSet()
+        val cleared = store.clearRecentFiles()
+        (previous - favorites).forEach { releasePersistedPermission(it) }
+        return cleared
+    }
 
     fun loadFavorites(): List<FileItem> = store.loadFavorites()
 
-    fun toggleFavorite(file: FileItem): Boolean = store.toggleFavorite(file)
+    fun toggleFavorite(file: FileItem): Boolean {
+        if (store.isFavorite(file.uriString)) {
+            store.removeFavorite(file.uriString)
+            releaseUriPermissionIfUnused(file.uriString)
+            return false
+        }
+        val uri = try {
+            Uri.parse(file.uriString)
+        } catch (_: Exception) {
+            return false
+        }
+        if (!isContentUri(uri)) return false
+        val inRecents = store.loadRecentFiles().any { it.uriString == file.uriString }
+        val persisted = hasPersistedAccess(file.uriString) || persistUriPermissions(uri)
+        if (!inRecents && !persisted) {
+            return false
+        }
+        store.addFavorite(file)
+        return true
+    }
 
-    fun addFavorite(file: FileItem): List<FileItem> = store.addFavorite(file)
+    fun addFavorite(file: FileItem): List<FileItem> {
+        val uri = try {
+            Uri.parse(file.uriString)
+        } catch (_: Exception) {
+            return store.loadFavorites()
+        }
+        if (!isContentUri(uri)) return store.loadFavorites()
+        val inRecents = store.loadRecentFiles().any { it.uriString == file.uriString }
+        val persisted = hasPersistedAccess(file.uriString) || persistUriPermissions(uri)
+        if (!inRecents && !persisted) {
+            return store.loadFavorites()
+        }
+        val previousFavorites = store.loadFavorites().map { it.uriString }.toSet()
+        val updated = store.addFavorite(file)
+        val remainingFavorites = updated.map { it.uriString }.toSet()
+        val recents = store.loadRecentFiles().map { it.uriString }.toSet()
+        (previousFavorites - remainingFavorites - recents).forEach { evictedUri ->
+            releasePersistedPermission(evictedUri)
+        }
+        return updated
+    }
 
-    fun removeFavorite(uriString: String): List<FileItem> = store.removeFavorite(uriString)
+    fun removeFavorite(uriString: String): List<FileItem> {
+        val remaining = store.removeFavorite(uriString)
+        releaseUriPermissionIfUnused(uriString)
+        return remaining
+    }
+
+    fun clearFavorites(): List<FileItem> {
+        val previous = store.loadFavorites().map { it.uriString }.toSet()
+        val recents = store.loadRecentFiles().map { it.uriString }.toSet()
+        val cleared = store.clearFavorites()
+        (previous - recents).forEach { releasePersistedPermission(it) }
+        return cleared
+    }
+
+    fun clearAll() {
+        val allUris = (store.loadRecentFiles() + store.loadFavorites()).map { it.uriString }.toSet()
+        store.clearAll()
+        allUris.forEach { releasePersistedPermission(it) }
+    }
 
     fun isFavorite(uriString: String): Boolean = store.isFavorite(uriString)
+
+    fun hasPersistedAccess(uriString: String): Boolean {
+        return try {
+            resolver.persistedUriPermissions.any { permission ->
+                permission.uri.toString() == uriString && permission.isReadPermission
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     fun refreshFile(file: FileItem): FileItem? {
         val uri = try {
@@ -77,7 +194,7 @@ class SafFileRepository(
         } catch (_: Exception) {
             return null
         }
-        if (uri.scheme.isNullOrBlank()) return null
+        if (!isContentUri(uri)) return null
         val fresh = queryMetadata(uri) ?: return null
         return fresh.copy(
             isFavorite = store.isFavorite(fresh.uriString),
@@ -85,26 +202,57 @@ class SafFileRepository(
         )
     }
 
-    private fun persistUriPermissions(uri: Uri) {
+    private fun releaseUriPermissionIfUnused(uriString: String) {
+        val stillInRecents = store.loadRecentFiles().any { it.uriString == uriString }
+        val stillInFavorites = store.isFavorite(uriString)
+        if (!stillInRecents && !stillInFavorites) {
+            releasePersistedPermission(uriString)
+        }
+    }
+
+    private fun releasePersistedPermission(uriString: String) {
+        val uri = try {
+            Uri.parse(uriString)
+        } catch (_: Exception) {
+            return
+        }
+        if (!isContentUri(uri)) return
         try {
-            resolver.takePersistableUriPermission(
+            resolver.releasePersistableUriPermission(
                 uri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
         } catch (_: SecurityException) {
+            // Permission may already be revoked or read-only.
+        } catch (_: IllegalArgumentException) {
+            // URI was not persisted.
+        } catch (_: UnsupportedOperationException) {
+            // Provider does not support persistable permissions.
+        }
+    }
+
+    private fun persistUriPermissions(uri: Uri): Boolean {
+        return try {
+            resolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+            true
+        } catch (_: SecurityException) {
             try {
                 resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                true
             } catch (_: SecurityException) {
-                // Some document providers grant only temporary access.
+                false
             } catch (_: UnsupportedOperationException) {
-                // Persistable grants are optional for SAF providers.
+                false
             } catch (_: IllegalArgumentException) {
-                // Some document providers grant access without persistable flags.
+                false
             }
         } catch (_: UnsupportedOperationException) {
-            // Persistable grants are optional for SAF providers.
+            false
         } catch (_: IllegalArgumentException) {
-            // Some document providers grant access without persistable flags.
+            false
         }
     }
 
@@ -164,15 +312,15 @@ class SafFileRepository(
                     )
                 }
         } catch (error: SecurityException) {
-            Log.w(TAG, "No access to selected document: $uri", error)
+            Log.w(TAG, "No access to selected document: ${redactUri(uri)}", error)
             null
         } catch (error: IllegalArgumentException) {
             if (includeExtendedColumns) return queryMetadata(uri, includeExtendedColumns = false)
-            Log.w(TAG, "Document provider rejected selected URI: $uri", error)
+            Log.w(TAG, "Document provider rejected selected URI: ${redactUri(uri)}", error)
             null
         } catch (error: UnsupportedOperationException) {
             if (includeExtendedColumns) return queryMetadata(uri, includeExtendedColumns = false)
-            Log.w(TAG, "Document provider does not support metadata queries: $uri", error)
+            Log.w(TAG, "Document provider does not support metadata queries: ${redactUri(uri)}", error)
             null
         }
     }
@@ -194,8 +342,19 @@ class SafFileRepository(
         val inaccessibleCount: Int
     )
 
-    private companion object {
-        const val TAG = "SafFileRepository"
-        const val PREFERENCES_NAME = "filevista_recent_files"
+    companion object {
+        private const val TAG = "SafFileRepository"
+        private const val PREFERENCES_NAME = "filevista_recent_files"
+
+        fun isContentUri(uri: Uri?): Boolean {
+            return uri?.scheme.equals("content", ignoreCase = true)
+        }
+
+        fun redactUri(uri: Uri?): String {
+            if (uri == null) return "null"
+            val scheme = uri.scheme?.takeIf { it.isNotBlank() } ?: "unknown"
+            val authority = uri.authority?.takeIf { it.isNotBlank() } ?: "unknown"
+            return "$scheme://$authority/<redacted>"
+        }
     }
 }

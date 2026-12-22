@@ -23,7 +23,7 @@ object FileBrowserQuery {
                 compareBy<FileItem> { it.fileType.displayName.lowercase() }
                     .thenBy { it.name.lowercase() }
             )
-            FileSortOrder.MODIFIED -> matching.sortedByDescending { it.lastModified }
+            FileSortOrder.MODIFIED -> matching.sortedByDescending { maxOf(it.lastModified, it.lastOpened) }
         }.toList()
     }
 }
