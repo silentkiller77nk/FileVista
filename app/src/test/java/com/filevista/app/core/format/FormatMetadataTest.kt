@@ -1,0 +1,70 @@
+package com.filevista.app.core.format
+
+import com.filevista.app.data.model.FileType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Test
+
+class FormatMetadataTest {
+
+    @Test
+    fun freeAndPremiumAccessTiersMatchLockedV2Mapping() {
+        val expectedFree = setOf(
+            FileType.PDF,
+            FileType.TXT,
+            FileType.MD,
+            FileType.JPG,
+            FileType.JPEG,
+            FileType.PNG,
+            FileType.WEBP,
+            FileType.GIF,
+            FileType.BMP,
+            FileType.PYTHON,
+            FileType.UNKNOWN
+        )
+
+        val actualFree = FileType.entries.filter { it.accessTier == AccessTier.FREE }.toSet()
+        val actualPremium = FileType.entries.filter { it.accessTier == AccessTier.PREMIUM }.toSet()
+
+        assertEquals(expectedFree, actualFree)
+        assertEquals(17, actualPremium.size)
+        assertEquals(
+            FileType.entries.size,
+            actualFree.size + actualPremium.size
+        )
+
+        FileType.entries.forEach { type ->
+            val expectedTier = if (type in expectedFree) AccessTier.FREE else AccessTier.PREMIUM
+            assertEquals("Unexpected AccessTier for ${type.name}", expectedTier, type.accessTier)
+        }
+    }
+
+    @Test
+    fun everyConcreteFileTypeMapsToNonUnsupportedStudioCategoryAndUnknownMapsToUnsupported() {
+        FileType.entries.filter { it != FileType.UNKNOWN }.forEach { type ->
+            assertNotEquals(
+                "${type.name} must not use FormatCategory.UNSUPPORTED",
+                FormatCategory.UNSUPPORTED,
+                type.studioCategory
+            )
+        }
+        assertEquals(FormatCategory.UNSUPPORTED, FileType.UNKNOWN.studioCategory)
+    }
+
+    @Test
+    fun unimplementedFutureFormatsRemainUnknown() {
+        val futureExtensions = listOf("odt", "ods", "odp", "rtf", "doc", "xls", "ppt", "yaml", "yml")
+        futureExtensions.forEach { ext ->
+            assertEquals(
+                "Extension .$ext must still resolve to FileType.UNKNOWN",
+                FileType.UNKNOWN,
+                FileType.fromFileName("sample.$ext")
+            )
+            assertEquals(
+                "Extension .$ext must still resolve to FileType.UNKNOWN via fromExtension",
+                FileType.UNKNOWN,
+                FileType.fromExtension(ext)
+            )
+        }
+    }
+}
