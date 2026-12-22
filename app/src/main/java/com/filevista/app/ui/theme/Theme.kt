@@ -14,7 +14,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
@@ -23,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -34,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.filevista.app.core.format.FormatCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -60,6 +64,92 @@ class ThemeController internal constructor(
     internal fun restorePreference(loaded: ThemePreference) {
         preference = loaded
     }
+}
+
+@Immutable
+data class FileVistaExtendedColors(
+    val canvasBackdrop: Color,
+    val paperSurface: Color,
+    val chromeSurface: Color,
+    val primaryAccent: Color,
+    val premiumGold: Color,
+    val borderHairline: Color
+)
+
+val LightExtendedColors = FileVistaExtendedColors(
+    canvasBackdrop = CanvasBackdropLight,
+    paperSurface = PaperSurfaceLight,
+    chromeSurface = ChromeSurfaceLight,
+    primaryAccent = PrimaryAccentLight,
+    premiumGold = PremiumGoldLight,
+    borderHairline = BorderHairlineLight
+)
+
+val DarkExtendedColors = FileVistaExtendedColors(
+    canvasBackdrop = CanvasBackdropDark,
+    paperSurface = PaperSurfaceDark,
+    chromeSurface = ChromeSurfaceDark,
+    primaryAccent = PrimaryAccentDark,
+    premiumGold = PremiumGoldDark,
+    borderHairline = BorderHairlineDark
+)
+
+val LocalFileVistaColors = staticCompositionLocalOf { LightExtendedColors }
+
+object FileVistaTheme {
+    val colors: FileVistaExtendedColors
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalFileVistaColors.current
+}
+
+enum class ReadingTheme {
+    DAY,
+    SEPIA,
+    DARK
+}
+
+@Immutable
+data class ReadingPalette(
+    val backdrop: Color,
+    val paper: Color,
+    val text: Color,
+    val secondaryText: Color,
+    val border: Color
+)
+
+fun ReadingTheme.toPalette(): ReadingPalette = when (this) {
+    ReadingTheme.DAY -> ReadingPalette(
+        backdrop = CanvasBackdropLight,
+        paper = PaperSurfaceLight,
+        text = OnSurfaceLight,
+        secondaryText = OnSurfaceVariantLight,
+        border = BorderHairlineLight
+    )
+    ReadingTheme.SEPIA -> ReadingPalette(
+        backdrop = SepiaBackdrop,
+        paper = SepiaPaper,
+        text = SepiaText,
+        secondaryText = SepiaSecondaryText,
+        border = SepiaBorder
+    )
+    ReadingTheme.DARK -> ReadingPalette(
+        backdrop = CanvasBackdropDark,
+        paper = PaperSurfaceDark,
+        text = OnSurfaceDark,
+        secondaryText = OnSurfaceVariantDark,
+        border = BorderHairlineDark
+    )
+}
+
+fun FormatCategory.badgeColor(): Color = when (this) {
+    FormatCategory.DOCUMENT -> StudioDocumentColor
+    FormatCategory.SPREADSHEET -> StudioSpreadsheetColor
+    FormatCategory.PRESENTATION -> StudioPresentationColor
+    FormatCategory.IMAGE -> StudioImageColor
+    FormatCategory.MARKUP -> StudioMarkupColor
+    FormatCategory.CODE -> StudioCodeColor
+    FormatCategory.UNSUPPORTED -> StudioUnsupportedColor
 }
 
 val LocalThemeController = compositionLocalOf { ThemeController() }
@@ -207,6 +297,7 @@ fun FileVistaTheme(
     }
 
     val colorScheme = if (resolvedDark) DarkFileVistaColors else LightFileVistaColors
+    val extendedColors = if (resolvedDark) DarkExtendedColors else LightExtendedColors
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -217,7 +308,10 @@ fun FileVistaTheme(
         }
     }
 
-    CompositionLocalProvider(LocalThemeController provides controller) {
+    CompositionLocalProvider(
+        LocalThemeController provides controller,
+        LocalFileVistaColors provides extendedColors
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = FileVistaTypography,

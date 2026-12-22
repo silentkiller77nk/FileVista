@@ -20,6 +20,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+enum class PreviewErrorKind {
+    UNSUPPORTED,
+    PASSWORD_PROTECTED,
+    CORRUPTED,
+    GENERIC
+}
+
 sealed interface PreviewUiState {
     data object Loading : PreviewUiState
     data class Ready(val content: PreviewContent) : PreviewUiState
@@ -31,7 +38,8 @@ sealed interface PreviewUiState {
      */
     data class Error(
         val message: String,
-        val isRetryable: Boolean = true
+        val isRetryable: Boolean = true,
+        val kind: PreviewErrorKind = PreviewErrorKind.GENERIC
     ) : PreviewUiState
 }
 
@@ -98,9 +106,11 @@ class FilePreviewViewModel(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
+                val errorKind = classifyLoadError(error)
                 _state.value = PreviewUiState.Error(
-                    message = mapLoadError(error),
-                    isRetryable = isRetryableLoadError(error)
+                    message = mapLoadError(error, errorKind),
+                    isRetryable = isRetryableLoadError(error, errorKind),
+                    kind = errorKind
                 )
             }
         }
@@ -124,8 +134,14 @@ class FilePreviewViewModel(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                lastFailedPdfPage = requestedPage
-                _state.value = PreviewUiState.Error(mapPdfError(error))
+                val errorKind = classifyPdfError(error)
+                val retryable = errorKind == PreviewErrorKind.GENERIC
+                lastFailedPdfPage = if (retryable) requestedPage else null
+                _state.value = PreviewUiState.Error(
+                    message = mapPdfError(error, errorKind),
+                    isRetryable = retryable,
+                    kind = errorKind
+                )
             } finally {
                 _isPaging.value = false
             }
@@ -148,8 +164,14 @@ class FilePreviewViewModel(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                lastFailedPdfPage = pageIndex
-                _state.value = PreviewUiState.Error(mapPdfError(error))
+                val errorKind = classifyPdfError(error)
+                val retryable = errorKind == PreviewErrorKind.GENERIC
+                lastFailedPdfPage = if (retryable) pageIndex else null
+                _state.value = PreviewUiState.Error(
+                    message = mapPdfError(error, errorKind),
+                    isRetryable = retryable,
+                    kind = errorKind
+                )
             }
         }
     }
@@ -211,13 +233,54 @@ class FilePreviewViewModel(
             PreviewKind.UNSUPPORTED
     }
 
+    private fun classifyLoadError(error: Throwable): PreviewErrorKind {
+        if (isUnsupportedPreviewTarget()) return PreviewErrorKind.UNSUPPORTED
+        val message = error.message.orEmpty()
+        if (isPasswordProtectedMessage(message)) return PreviewErrorKind.PASSWORD_PROTECTED
+        if (error is IOException && message.contains("cannot be previewed", ignoreCase = true)) {
+            return PreviewErrorKind.UNSUPPORTED
+        }
+        if (error is IllegalArgumentException) return PreviewErrorKind.CORRUPTED
+        if (error is IOException && isCorruptedMessage(message)) {
+            return PreviewErrorKind.CORRUPTED
+        }
+        return PreviewErrorKind.GENERIC
+    }
+
+    private fun classifyPdfError(error: Throwable): PreviewErrorKind {
+        val message = error.message.orEmpty()
+        if (error is SecurityException && isPasswordProtectedMessage(message)) {
+            return PreviewErrorKind.PASSWORD_PROTECTED
+        }
+        if (error is IOException && isPasswordProtectedMessage(message)) {
+            return PreviewErrorKind.PASSWORD_PROTECTED
+        }
+        if (error is IllegalArgumentException) return PreviewErrorKind.CORRUPTED
+        if (error is IOException && isCorruptedMessage(message)) {
+            return PreviewErrorKind.CORRUPTED
+        }
+        return PreviewErrorKind.GENERIC
+    }
+
+    private fun isPasswordProtectedMessage(message: String): Boolean =
+        PASSWORD_ERROR_MARKERS.any { marker -> message.contains(marker, ignoreCase = true) }
+
+    private fun isCorruptedMessage(message: String): Boolean =
+        CORRUPTED_ERROR_MARKERS.any { marker -> message.contains(marker, ignoreCase = true) }
+
     /**
      * Phase 7B: deterministic preview failures cannot be fixed by tapping Retry. PDF page
      * rendering keeps its own retry path, and transient I/O or permission failures remain
      * retryable.
      */
-    private fun isRetryableLoadError(error: Throwable): Boolean {
-        if (isUnsupportedPreviewTarget()) return false
+    private fun isRetryableLoadError(error: Throwable, kind: PreviewErrorKind): Boolean {
+        if (
+            kind == PreviewErrorKind.UNSUPPORTED ||
+            kind == PreviewErrorKind.PASSWORD_PROTECTED ||
+            kind == PreviewErrorKind.CORRUPTED
+        ) {
+            return false
+        }
         if (error !is IOException) return true
         val message = error.message ?: return true
         return NON_RETRYABLE_PREVIEW_ERROR_MARKERS.none { marker ->
@@ -225,23 +288,27 @@ class FilePreviewViewModel(
         }
     }
 
-    private fun mapLoadError(error: Throwable): String = when (error) {
-        is SecurityException -> "Access to this file was denied. Select it again to restore access."
-        is IOException -> error.message ?: "This file could not be previewed."
-        is IllegalArgumentException -> "This file is corrupted or uses an unsupported format."
-        is IllegalStateException -> "This file could not be rendered."
-        is UnsupportedOperationException -> "This file provider does not support previewing this file."
-        is OutOfMemoryError -> "This file is too large to display on this device."
+    private fun mapLoadError(error: Throwable, kind: PreviewErrorKind): String = when {
+        kind == PreviewErrorKind.PASSWORD_PROTECTED ->
+            "This file is password-protected and cannot be opened."
+        error is SecurityException -> "Access to this file was denied. Select it again to restore access."
+        error is IOException -> error.message ?: "This file could not be previewed."
+        error is IllegalArgumentException -> "This file is corrupted or uses an unsupported format."
+        error is IllegalStateException -> "This file could not be rendered."
+        error is UnsupportedOperationException -> "This file provider does not support previewing this file."
+        error is OutOfMemoryError -> "This file is too large to display on this device."
         else -> "An unexpected error occurred while previewing this file."
     }
 
-    private fun mapPdfError(error: Throwable): String = when (error) {
-        is SecurityException -> "Access to this PDF was denied."
-        is IOException -> error.message ?: "This PDF page could not be rendered."
-        is IllegalArgumentException -> "This PDF page is corrupted or unavailable."
-        is IllegalStateException -> "This PDF page could not be rendered."
-        is UnsupportedOperationException -> "This provider does not support rendering this PDF."
-        is OutOfMemoryError -> "This PDF page is too large to render on this device."
+    private fun mapPdfError(error: Throwable, kind: PreviewErrorKind): String = when {
+        kind == PreviewErrorKind.PASSWORD_PROTECTED ->
+            "This PDF is password-protected and cannot be rendered."
+        error is SecurityException -> "Access to this PDF was denied."
+        error is IOException -> error.message ?: "This PDF page could not be rendered."
+        error is IllegalArgumentException -> "This PDF page is corrupted or unavailable."
+        error is IllegalStateException -> "This PDF page could not be rendered."
+        error is UnsupportedOperationException -> "This provider does not support rendering this PDF."
+        error is OutOfMemoryError -> "This PDF page is too large to render on this device."
         else -> "An unexpected error occurred while rendering this PDF page."
     }
 
@@ -262,6 +329,19 @@ class FilePreviewViewModel(
          * Phase 7B: substrings of deterministic preview failures. "safe preview size limit"
          * also matches the sized variants ("exceeds the 25 MB safe preview size limit").
          */
+        private val PASSWORD_ERROR_MARKERS = listOf(
+            "password-protected",
+            "password required",
+            "incorrect password",
+            "encrypted"
+        )
+
+        private val CORRUPTED_ERROR_MARKERS = listOf(
+            "corrupted",
+            "invalid",
+            "damaged"
+        )
+
         private val NON_RETRYABLE_PREVIEW_ERROR_MARKERS = listOf(
             "safe preview size limit",
             "too complex to preview",

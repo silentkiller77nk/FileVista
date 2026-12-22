@@ -1,5 +1,7 @@
 package com.filevista.app.data.model
 
+import com.filevista.app.core.format.AccessTier
+import com.filevista.app.core.format.FormatCategory
 import com.filevista.app.data.preview.PreviewKind
 
 /**
@@ -32,7 +34,9 @@ enum class FileType(
     val badgeColor: Long,
     val previewKind: PreviewKind,
     val aliasExtensions: Set<String> = emptySet(),
-    val aliasMimeTypes: Set<String> = emptySet()
+    val aliasMimeTypes: Set<String> = emptySet(),
+    val studioCategory: FormatCategory,
+    val accessTier: AccessTier
 ) {
     // Documents
     PDF(
@@ -42,7 +46,9 @@ enum class FileType(
         canEdit = false,
         mimeType = "application/pdf",
         badgeColor = 0xFFEF4444,
-        previewKind = PreviewKind.PDF
+        previewKind = PreviewKind.PDF,
+        studioCategory = FormatCategory.DOCUMENT,
+        accessTier = AccessTier.FREE
     ),
     DOCX(
         extension = "docx",
@@ -51,7 +57,9 @@ enum class FileType(
         canEdit = false,
         mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         badgeColor = 0xFF2563EB,
-        previewKind = PreviewKind.DOCX
+        previewKind = PreviewKind.DOCX,
+        studioCategory = FormatCategory.DOCUMENT,
+        accessTier = AccessTier.PREMIUM
     ),
     PPTX(
         extension = "pptx",
@@ -60,7 +68,9 @@ enum class FileType(
         canEdit = false,
         mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         badgeColor = 0xFFEA580C,
-        previewKind = PreviewKind.PPTX
+        previewKind = PreviewKind.PPTX,
+        studioCategory = FormatCategory.PRESENTATION,
+        accessTier = AccessTier.PREMIUM
     ),
 
     // Notes & Editable text
@@ -72,7 +82,9 @@ enum class FileType(
         mimeType = "text/plain",
         badgeColor = 0xFF8B5CF6,
         previewKind = PreviewKind.TEXT,
-        aliasExtensions = setOf("text")
+        aliasExtensions = setOf("text"),
+        studioCategory = FormatCategory.DOCUMENT,
+        accessTier = AccessTier.FREE
     ),
     MD(
         extension = "md",
@@ -83,7 +95,9 @@ enum class FileType(
         badgeColor = 0xFF7C3AED,
         previewKind = PreviewKind.MARKDOWN,
         aliasExtensions = setOf("markdown"),
-        aliasMimeTypes = setOf("text/x-markdown")
+        aliasMimeTypes = setOf("text/x-markdown"),
+        studioCategory = FormatCategory.MARKUP,
+        accessTier = AccessTier.FREE
     ),
 
     // Data / Sheets
@@ -95,7 +109,9 @@ enum class FileType(
         mimeType = "text/csv",
         badgeColor = 0xFF10B981,
         previewKind = PreviewKind.CSV,
-        aliasMimeTypes = setOf("text/comma-separated-values", "application/csv")
+        aliasMimeTypes = setOf("text/comma-separated-values", "application/csv"),
+        studioCategory = FormatCategory.SPREADSHEET,
+        accessTier = AccessTier.PREMIUM
     ),
     XLSX(
         extension = "xlsx",
@@ -104,7 +120,9 @@ enum class FileType(
         canEdit = false,
         mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         badgeColor = 0xFF059669,
-        previewKind = PreviewKind.XLSX
+        previewKind = PreviewKind.XLSX,
+        studioCategory = FormatCategory.SPREADSHEET,
+        accessTier = AccessTier.PREMIUM
     ),
 
     // Code & Structured Data
@@ -116,7 +134,9 @@ enum class FileType(
         mimeType = "application/json",
         badgeColor = 0xFFF59E0B,
         previewKind = PreviewKind.JSON,
-        aliasMimeTypes = setOf("text/json")
+        aliasMimeTypes = setOf("text/json"),
+        studioCategory = FormatCategory.CODE,
+        accessTier = AccessTier.PREMIUM
     ),
     XML(
         extension = "xml",
@@ -126,7 +146,9 @@ enum class FileType(
         mimeType = "application/xml",
         badgeColor = 0xFFD97706,
         previewKind = PreviewKind.XML,
-        aliasMimeTypes = setOf("text/xml")
+        aliasMimeTypes = setOf("text/xml"),
+        studioCategory = FormatCategory.MARKUP,
+        accessTier = AccessTier.PREMIUM
     ),
     HTML(
         extension = "html",
@@ -136,7 +158,9 @@ enum class FileType(
         mimeType = "text/html",
         badgeColor = 0xFFF97316,
         previewKind = PreviewKind.HTML,
-        aliasExtensions = setOf("htm")
+        aliasExtensions = setOf("htm"),
+        studioCategory = FormatCategory.MARKUP,
+        accessTier = AccessTier.PREMIUM
     ),
     CSS(
         extension = "css",
@@ -145,7 +169,9 @@ enum class FileType(
         canEdit = true,
         mimeType = "text/css",
         badgeColor = 0xFF2563EB,
-        previewKind = PreviewKind.CODE
+        previewKind = PreviewKind.CODE,
+        studioCategory = FormatCategory.CODE,
+        accessTier = AccessTier.PREMIUM
     ),
     LOG(
         extension = "log",
@@ -154,7 +180,9 @@ enum class FileType(
         canEdit = true,
         mimeType = "text/plain",
         badgeColor = 0xFF64748B,
-        previewKind = PreviewKind.CODE
+        previewKind = PreviewKind.CODE,
+        studioCategory = FormatCategory.CODE,
+        accessTier = AccessTier.PREMIUM
     ),
     SQL(
         extension = "sql",
@@ -164,7 +192,9 @@ enum class FileType(
         mimeType = "application/sql",
         badgeColor = 0xFF0D9488,
         previewKind = PreviewKind.CODE,
-        aliasMimeTypes = setOf("text/x-sql")
+        aliasMimeTypes = setOf("text/x-sql"),
+        studioCategory = FormatCategory.CODE,
+        accessTier = AccessTier.PREMIUM
     ),
     KOTLIN(
         extension = "kt",
@@ -173,7 +203,9 @@ enum class FileType(
         canEdit = true,
         mimeType = "text/x-kotlin",
         badgeColor = 0xFF9333EA,
-        previewKind = PreviewKind.CODE
+        previewKind = PreviewKind.CODE,
+        studioCategory = FormatCategory.CODE,
+        accessTier = AccessTier.PREMIUM
     ),
     JAVA(
         extension = "java",
@@ -183,7 +215,9 @@ enum class FileType(
         mimeType = "text/x-java-source",
         badgeColor = 0xFFDC2626,
         previewKind = PreviewKind.CODE,
-        aliasMimeTypes = setOf("text/x-java")
+        aliasMimeTypes = setOf("text/x-java"),
+        studioCategory = FormatCategory.CODE,
+        accessTier = AccessTier.PREMIUM
     ),
     PYTHON(
         extension = "py",
@@ -194,7 +228,9 @@ enum class FileType(
         badgeColor = 0xFF3B82F6,
         previewKind = PreviewKind.CODE,
         aliasExtensions = setOf("pyw"),
-        aliasMimeTypes = setOf("application/x-python-code")
+        aliasMimeTypes = setOf("application/x-python-code"),
+        studioCategory = FormatCategory.CODE,
+        accessTier = AccessTier.FREE
     ),
     JAVASCRIPT(
         extension = "js",
@@ -204,7 +240,9 @@ enum class FileType(
         mimeType = "application/javascript",
         badgeColor = 0xFFEAB308,
         previewKind = PreviewKind.CODE,
-        aliasMimeTypes = setOf("text/javascript", "application/x-javascript")
+        aliasMimeTypes = setOf("text/javascript", "application/x-javascript"),
+        studioCategory = FormatCategory.CODE,
+        accessTier = AccessTier.PREMIUM
     ),
     TYPESCRIPT(
         extension = "ts",
@@ -214,7 +252,9 @@ enum class FileType(
         mimeType = "application/typescript",
         badgeColor = 0xFF3B82F6,
         previewKind = PreviewKind.CODE,
-        aliasMimeTypes = setOf("text/typescript")
+        aliasMimeTypes = setOf("text/typescript"),
+        studioCategory = FormatCategory.CODE,
+        accessTier = AccessTier.PREMIUM
     ),
     CPP(
         extension = "cpp",
@@ -225,7 +265,9 @@ enum class FileType(
         badgeColor = 0xFF0284C7,
         previewKind = PreviewKind.CODE,
         aliasExtensions = setOf("c", "h", "hpp"),
-        aliasMimeTypes = setOf("text/x-csrc", "text/x-c++hdr", "text/x-chdr")
+        aliasMimeTypes = setOf("text/x-csrc", "text/x-c++hdr", "text/x-chdr"),
+        studioCategory = FormatCategory.CODE,
+        accessTier = AccessTier.PREMIUM
     ),
     CSHARP(
         extension = "cs",
@@ -234,7 +276,9 @@ enum class FileType(
         canEdit = true,
         mimeType = "text/x-csharp",
         badgeColor = 0xFF0D9488,
-        previewKind = PreviewKind.CODE
+        previewKind = PreviewKind.CODE,
+        studioCategory = FormatCategory.CODE,
+        accessTier = AccessTier.PREMIUM
     ),
 
     // Images
@@ -246,7 +290,9 @@ enum class FileType(
         mimeType = "image/png",
         badgeColor = 0xFF06B6D4,
         previewKind = PreviewKind.IMAGE,
-        aliasMimeTypes = setOf("image/x-png")
+        aliasMimeTypes = setOf("image/x-png"),
+        studioCategory = FormatCategory.IMAGE,
+        accessTier = AccessTier.FREE
     ),
     JPG(
         extension = "jpg",
@@ -256,7 +302,9 @@ enum class FileType(
         mimeType = "image/jpeg",
         badgeColor = 0xFF0EA5E9,
         previewKind = PreviewKind.IMAGE,
-        aliasMimeTypes = setOf("image/jpg")
+        aliasMimeTypes = setOf("image/jpg"),
+        studioCategory = FormatCategory.IMAGE,
+        accessTier = AccessTier.FREE
     ),
     JPEG(
         extension = "jpeg",
@@ -265,7 +313,9 @@ enum class FileType(
         canEdit = false,
         mimeType = "image/jpeg",
         badgeColor = 0xFF0EA5E9,
-        previewKind = PreviewKind.IMAGE
+        previewKind = PreviewKind.IMAGE,
+        studioCategory = FormatCategory.IMAGE,
+        accessTier = AccessTier.FREE
     ),
     WEBP(
         extension = "webp",
@@ -274,7 +324,9 @@ enum class FileType(
         canEdit = false,
         mimeType = "image/webp",
         badgeColor = 0xFF14B8A6,
-        previewKind = PreviewKind.IMAGE
+        previewKind = PreviewKind.IMAGE,
+        studioCategory = FormatCategory.IMAGE,
+        accessTier = AccessTier.FREE
     ),
     GIF(
         extension = "gif",
@@ -283,7 +335,9 @@ enum class FileType(
         canEdit = false,
         mimeType = "image/gif",
         badgeColor = 0xFF6366F1,
-        previewKind = PreviewKind.IMAGE
+        previewKind = PreviewKind.IMAGE,
+        studioCategory = FormatCategory.IMAGE,
+        accessTier = AccessTier.FREE
     ),
     BMP(
         extension = "bmp",
@@ -293,7 +347,9 @@ enum class FileType(
         mimeType = "image/bmp",
         badgeColor = 0xFF0891B2,
         previewKind = PreviewKind.IMAGE,
-        aliasMimeTypes = setOf("image/x-ms-bmp")
+        aliasMimeTypes = setOf("image/x-ms-bmp"),
+        studioCategory = FormatCategory.IMAGE,
+        accessTier = AccessTier.FREE
     ),
     SVG(
         extension = "svg",
@@ -302,7 +358,9 @@ enum class FileType(
         canEdit = false,
         mimeType = "image/svg+xml",
         badgeColor = 0xFFA855F7,
-        previewKind = PreviewKind.SVG
+        previewKind = PreviewKind.SVG,
+        studioCategory = FormatCategory.IMAGE,
+        accessTier = AccessTier.PREMIUM
     ),
 
     // Fallback
@@ -313,7 +371,9 @@ enum class FileType(
         canEdit = false,
         mimeType = "application/octet-stream",
         badgeColor = 0xFF64748B,
-        previewKind = PreviewKind.UNSUPPORTED
+        previewKind = PreviewKind.UNSUPPORTED,
+        studioCategory = FormatCategory.UNSUPPORTED,
+        accessTier = AccessTier.FREE
     );
 
     val allExtensions: Set<String>

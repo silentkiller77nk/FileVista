@@ -15,9 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -27,16 +25,13 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -51,11 +46,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filevista.app.R
+import com.filevista.app.core.format.FormatCategory
 import com.filevista.app.data.preview.PreviewContent
 import com.filevista.app.ui.TestTags
 import com.filevista.app.ui.components.MAX_EDITABLE_FILE_BYTES
@@ -66,8 +59,12 @@ import com.filevista.app.ui.preview.components.PptxPreview
 import com.filevista.app.ui.preview.components.TextFilePreview
 import com.filevista.app.ui.preview.components.XlsxPreview
 import com.filevista.app.ui.preview.components.ZoomableBitmap
+import com.filevista.app.ui.theme.FileVistaTheme
+import com.filevista.app.ui.theme.badgeColor
+import com.filevista.app.ui.viewer.StudioTopBar
+import com.filevista.app.ui.viewer.ViewerErrorState
+import com.filevista.app.ui.viewer.code.CodeStudioUi
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FilePreviewScreen(
     viewModel: FilePreviewViewModel,
@@ -98,35 +95,13 @@ fun FilePreviewScreen(
             .fillMaxSize()
             .testTag(TestTags.PREVIEW_SCREEN),
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = file.name,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "$extension · ${file.formattedSize} · ${file.formattedDate}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag(TestTags.PREVIEW_BACK_BUTTON)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back)
-                        )
-                    }
-                },
+            StudioTopBar(
+                title = file.name,
+                badgeText = extension,
+                badgeColor = file.fileType.studioCategory.badgeColor(),
+                subtitle = "${file.formattedSize} · ${file.formattedDate}",
+                onBack = onBack,
+                backButtonTestTag = TestTags.PREVIEW_BACK_BUTTON,
                 actions = {
                     // Phase 6B-2 (S1-A): the editor rejects files above 512 KB, so the
                     // Edit action is hidden for larger files (unknown size, e.g. -1 or
@@ -218,48 +193,33 @@ fun FilePreviewScreen(
                     }
                 }
                 is PreviewUiState.Error -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(32.dp)
-                            .testTag(TestTags.PREVIEW_ERROR),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(40.dp)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = preview.message,
-                            style = MaterialTheme.typography.bodyLarge,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        // Phase 6B-2 (S2-B): Retry is only useful when retrying can
-                        // actually succeed; unsupported files omit it entirely.
-                        if (preview.isRetryable) {
-                            OutlinedButton(
-                                onClick = viewModel::retry,
-                                modifier = Modifier.testTag(TestTags.PREVIEW_RETRY_BUTTON)
-                            ) {
-                                Text(stringResource(R.string.action_retry))
-                            }
-                        }
-                    }
+                    ViewerErrorState(
+                        message = preview.message,
+                        errorKind = preview.kind,
+                        isRetryable = preview.isRetryable,
+                        onRetry = viewModel::retry
+                    )
                 }
                 is PreviewUiState.Ready -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                            .background(FileVistaTheme.colors.canvasBackdrop)
                     ) {
                         when (val content = preview.content) {
-                            is PreviewContent.Text -> TextFilePreview(content)
+                            is PreviewContent.Text -> {
+                                val useCodeStudio =
+                                    file.fileType.studioCategory == FormatCategory.CODE ||
+                                        content.language.equals("XML", ignoreCase = true)
+                                if (useCodeStudio) {
+                                    CodeStudioUi(
+                                        content = content,
+                                        formattedSize = file.formattedSize
+                                    )
+                                } else {
+                                    TextFilePreview(content)
+                                }
+                            }
                             is PreviewContent.Csv -> CsvTablePreview(content)
                             is PreviewContent.Docx -> DocxPreview(content)
                             is PreviewContent.Xlsx -> XlsxPreview(content)
