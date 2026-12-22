@@ -2,6 +2,8 @@ package com.filevista.app.ui
 
 import android.content.Context
 import android.content.Intent
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -10,13 +12,14 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.filevista.app.MainActivity
 import com.filevista.app.data.SafFileRepository
 import com.filevista.app.test.TestFixtureContentProvider
+import io.github.rosemoe.sora.widget.CodeEditor
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -45,6 +48,25 @@ class ExternalActionViewUiTest {
         }
     }
 
+    private fun findCodeEditor(root: View): CodeEditor? {
+        if (root is CodeEditor) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                val found = findCodeEditor(root.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    private fun readEditorText(scenario: ActivityScenario<MainActivity>): String? {
+        var captured: String? = null
+        scenario.onActivity { activity ->
+            captured = findCodeEditor(activity.window.decorView)?.text?.toString()
+        }
+        return captured
+    }
+
     @Test
     fun actionViewOpensTextPreviewNavigatesToEditorSupportsUndoRedoAndDiscardDialog() {
         ActivityScenario.launch<MainActivity>(viewIntent("valid_txt", "text/plain")).use { scenario ->
@@ -55,19 +77,37 @@ class ExternalActionViewUiTest {
             composeRule.onNodeWithTag(TestTags.PREVIEW_EDIT_BUTTON).assertIsDisplayed().performClick()
 
             composeRule.waitUntil(5_000) {
-                composeRule.onAllNodesWithTag(TestTags.EDITOR_TEXT_FIELD).fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag(TestTags.EDITOR_TEXT_FIELD).fetchSemanticsNodes().isNotEmpty() &&
+                    readEditorText(scenario) != null
             }
             composeRule.onNodeWithTag(TestTags.EDITOR_SCREEN).assertIsDisplayed()
-            composeRule.onNodeWithTag(TestTags.EDITOR_TEXT_FIELD).performTextReplacement("Edited via UI test")
+            // Simulate user replacement through Sora Content API so ContentChangeEvent fires.
+            scenario.onActivity { activity ->
+                val editor = findCodeEditor(activity.window.decorView)
+                    ?: error("Sora CodeEditor not found in view hierarchy")
+                val content = editor.text
+                val lastLine = (content.lineCount - 1).coerceAtLeast(0)
+                val lastCol = content.getColumnCount(lastLine)
+                content.replace(0, 0, lastLine, lastCol, "Edited via UI test")
+            }
+            composeRule.waitUntil(5_000) {
+                try {
+                    composeRule.onNodeWithTag(TestTags.EDITOR_UNDO_BUTTON).assertIsEnabled()
+                    true
+                } catch (_: AssertionError) {
+                    false
+                }
+            }
             composeRule.onNodeWithTag(TestTags.EDITOR_UNDO_BUTTON).assertIsEnabled().performClick()
             composeRule.onNodeWithTag(TestTags.EDITOR_REDO_BUTTON).assertIsEnabled().performClick()
 
-            // Rotate during editing and verify draft text survives
+            // Rotate during editing and verify disk-backed draft text survives
             scenario.recreate()
             composeRule.waitUntil(5_000) {
-                composeRule.onAllNodesWithTag(TestTags.EDITOR_TEXT_FIELD).fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag(TestTags.EDITOR_TEXT_FIELD).fetchSemanticsNodes().isNotEmpty() &&
+                    readEditorText(scenario)?.contains("Edited via UI test") == true
             }
-            composeRule.onNodeWithTag(TestTags.EDITOR_TEXT_FIELD).assertTextContains("Edited via UI test")
+            assertTrue(readEditorText(scenario)?.contains("Edited via UI test") == true)
 
             // Back triggers discard confirmation dialog
             composeRule.onNodeWithTag(TestTags.EDITOR_BACK_BUTTON).performClick()

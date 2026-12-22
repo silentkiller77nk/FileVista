@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.filevista.app.data.editor.EditorDraftStore
 import com.filevista.app.data.editor.PendingEditorBackup
 import com.filevista.app.data.editor.SaveRollbackFailedException
 import com.filevista.app.data.editor.TextEditorStorage
@@ -13,6 +15,7 @@ import com.filevista.app.data.preview.PreviewContent
 import com.filevista.app.ui.editor.TextEditorViewModel
 import com.filevista.app.ui.preview.FilePreviewViewModel
 import com.filevista.app.ui.preview.PreviewUiState
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -93,58 +96,81 @@ class ViewModelBehaviorInstrumentedTest {
     }
 
     @Test
-    fun textEditorViewModelSupportsUndoRedoSaveFailureAndRotationStateRestoration() = runBlocking(Dispatchers.Main) {
-        var shouldFailSave = true
-        val storage = object : TextEditorStorage {
-            override fun load(uriString: String, fileName: String): String = "Initial"
-            override fun save(uriString: String, fileName: String, text: String) {
-                if (shouldFailSave) throw IllegalStateException("Provider crashed")
+    fun textEditorViewModelSupportsUndoRedoSaveFailureAndDiskBackedDraftRestoration() = runBlocking(Dispatchers.Main) {
+        val draftDir = File(
+            InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,
+            "vm_drafts_${System.nanoTime()}"
+        )
+        val draftStore = EditorDraftStore(draftDir)
+        try {
+            var shouldFailSave = true
+            val storage = object : TextEditorStorage {
+                override fun load(uriString: String, fileName: String): String = "Initial"
+                override fun save(uriString: String, fileName: String, text: String) {
+                    if (shouldFailSave) throw IllegalStateException("Provider crashed")
+                }
+                override fun saveAs(uriString: String, suggestedName: String, text: String): String = "copy.md"
             }
-            override fun saveAs(uriString: String, suggestedName: String, text: String): String = "copy.md"
+
+            val item = sampleItem("notes.md")
+            val handle = SavedStateHandle()
+            val vm = TextEditorViewModel(item, storage, handle, draftStore)
+            withTimeout(5_000) { vm.state.first { it.isLoaded } }
+
+            vm.edit("Initial v1")
+            vm.edit("Initial v2")
+            assertTrue(vm.state.value.canUndo)
+            assertFalse(vm.state.value.canRedo)
+
+            vm.undo()
+            assertEquals("Initial v1", vm.state.value.editorText.text)
+            assertTrue(vm.state.value.canRedo)
+
+            vm.redo()
+            assertEquals("Initial v2", vm.state.value.editorText.text)
+
+            vm.setMarkdownPreview(true)
+            assertTrue(vm.state.value.markdownPreview)
+
+            // Failed save must catch unexpected RuntimeException and keep dirty draft
+            vm.save()
+            withTimeout(5_000) { vm.state.first { !it.isSaving && it.errorMessage != null } }
+            assertTrue(vm.state.value.editorText.isDirty)
+            assertEquals("Initial v2", vm.state.value.editorText.text)
+
+            // Confirm SavedStateHandle no longer carries raw document text blobs.
+            assertFalse(handle.contains("editor_draft_text"))
+            assertFalse(handle.contains("editor_original_text"))
+            assertTrue(handle.get<Boolean>(TextEditorViewModel.KEY_HAS_DRAFT) == true)
+            assertTrue(handle.get<Boolean>(TextEditorViewModel.KEY_MARKDOWN_PREVIEW) == true)
+
+            // Flush pending debounced draft via ViewModelStore teardown, simulating recreation.
+            val vmStore = ViewModelStore()
+            vmStore.put("editor", vm)
+            vmStore.clear()
+            assertEquals("Initial v2", draftStore.readDraft(item.uriString))
+
+            // Recreated ViewModel loads original from storage and restores dirty draft from disk.
+            shouldFailSave = false
+            val recreatedVm = TextEditorViewModel(item, storage, handle, draftStore)
+            withTimeout(5_000) { recreatedVm.state.first { it.isLoaded } }
+            assertTrue(recreatedVm.state.value.isLoaded)
+            assertTrue(recreatedVm.state.value.editorText.isDirty)
+            assertEquals("Initial v2", recreatedVm.state.value.editorText.text)
+            assertTrue(recreatedVm.state.value.markdownPreview)
+
+            // Successful Save clears dirty state and removes the disk draft.
+            recreatedVm.save()
+            withTimeout(5_000) { recreatedVm.state.first { it.saveCompletedCount == 1 } }
+            assertFalse(recreatedVm.state.value.editorText.isDirty)
+            withTimeout(5_000) {
+                while (draftStore.readDraft(item.uriString) != null) {
+                    kotlinx.coroutines.yield()
+                }
+            }
+        } finally {
+            draftDir.deleteRecursively()
         }
-
-        val handle = SavedStateHandle()
-        val vm = TextEditorViewModel(sampleItem("notes.md"), storage, handle)
-        withTimeout(5_000) { vm.state.first { it.isLoaded } }
-
-        vm.edit("Initial v1")
-        vm.edit("Initial v2")
-        assertTrue(vm.state.value.canUndo)
-        assertFalse(vm.state.value.canRedo)
-
-        vm.undo()
-        assertEquals("Initial v1", vm.state.value.editorText.text)
-        assertTrue(vm.state.value.canRedo)
-
-        vm.redo()
-        assertEquals("Initial v2", vm.state.value.editorText.text)
-
-        vm.setMarkdownPreview(true)
-        assertTrue(vm.state.value.markdownPreview)
-
-        // Failed save must catch unexpected RuntimeException and keep dirty draft
-        vm.save()
-        withTimeout(5_000) { vm.state.first { !it.isSaving && it.errorMessage != null } }
-        assertTrue(vm.state.value.editorText.isDirty)
-        assertEquals("Initial v2", vm.state.value.editorText.text)
-
-        // Simulate rotation recreation using same SavedStateHandle
-        val failingLoadStorage = object : TextEditorStorage {
-            override fun load(uriString: String, fileName: String): String =
-                throw AssertionError("Should restore from SavedStateHandle instead of calling load()")
-            override fun save(uriString: String, fileName: String, text: String) = Unit
-            override fun saveAs(uriString: String, suggestedName: String, text: String): String = "copy.md"
-        }
-        val recreatedVm = TextEditorViewModel(sampleItem("notes.md"), failingLoadStorage, handle)
-        assertTrue(recreatedVm.state.value.isLoaded)
-        assertTrue(recreatedVm.state.value.editorText.isDirty)
-        assertEquals("Initial v2", recreatedVm.state.value.editorText.text)
-        assertTrue(recreatedVm.state.value.markdownPreview)
-
-        // Successful Save preserves undo history and clears dirty state
-        recreatedVm.save()
-        withTimeout(5_000) { recreatedVm.state.first { it.saveCompletedCount == 1 } }
-        assertFalse(recreatedVm.state.value.editorText.isDirty)
     }
 
     @Test

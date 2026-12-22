@@ -81,7 +81,7 @@ class TypeRegistryConsistencyTest {
     fun editableExtensionsIncludeAllRoadmapTextDataAndCodeTypesAndExcludeBinaries() {
         val expectedEditable = setOf(
             "txt", "text", "md", "markdown",
-            "csv", "json", "xml", "html", "htm",
+            "csv", "json", "xml", "yaml", "yml", "html", "htm",
             "css", "log", "sql", "kt", "java",
             "py", "pyw", "js", "ts", "cpp", "c", "h", "hpp", "cs"
         )

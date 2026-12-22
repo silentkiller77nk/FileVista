@@ -16,9 +16,23 @@ class FilePreviewRouterTest {
         assertEquals(PreviewKind.CSV, FilePreviewRouter.route("table.csv"))
         assertEquals(PreviewKind.HTML, FilePreviewRouter.route("page.htm"))
         assertEquals(PreviewKind.XML, FilePreviewRouter.route("feed.xml"))
+        assertEquals(PreviewKind.CODE, FilePreviewRouter.route("config.yaml"))
+        assertEquals(PreviewKind.CODE, FilePreviewRouter.route("compose.yml"))
         assertEquals(PreviewKind.CODE, FilePreviewRouter.route("app.sql"))
         assertEquals(PreviewKind.IMAGE, FilePreviewRouter.route("photo.jpeg"))
         assertEquals(PreviewKind.SVG, FilePreviewRouter.route("vector.svg"))
+    }
+
+    @Test
+    fun routesYamlExtensionsAndMimeTypesToCodePreview() {
+        assertEquals(PreviewKind.CODE, FilePreviewRouter.route("settings.yaml"))
+        assertEquals(PreviewKind.CODE, FilePreviewRouter.route("ci.yml"))
+        assertEquals(PreviewKind.CODE, FilePreviewRouter.route("config", "application/x-yaml"))
+        assertEquals(PreviewKind.CODE, FilePreviewRouter.route("config", "application/yaml"))
+        assertEquals(PreviewKind.CODE, FilePreviewRouter.route("config", "text/yaml"))
+        assertEquals(PreviewKind.CODE, FilePreviewRouter.route("config", "text/x-yaml"))
+        assertEquals(FileType.YAML, FileType.resolve("config.yaml", "application/octet-stream"))
+        assertEquals(FileType.YAML, FileType.resolve("config.yml", null))
     }
 
     @Test

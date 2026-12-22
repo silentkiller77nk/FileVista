@@ -27,7 +27,7 @@ class FormatMetadataTest {
         val actualPremium = FileType.entries.filter { it.accessTier == AccessTier.PREMIUM }.toSet()
 
         assertEquals(expectedFree, actualFree)
-        assertEquals(17, actualPremium.size)
+        assertEquals(18, actualPremium.size)
         assertEquals(
             FileType.entries.size,
             actualFree.size + actualPremium.size
@@ -36,6 +36,16 @@ class FormatMetadataTest {
         FileType.entries.forEach { type ->
             val expectedTier = if (type in expectedFree) AccessTier.FREE else AccessTier.PREMIUM
             assertEquals("Unexpected AccessTier for ${type.name}", expectedTier, type.accessTier)
+        }
+    }
+
+    @Test
+    fun yamlAndYmlResolveToCodeStudioPremium() {
+        listOf("config.yaml", "docker-compose.yml", "SAMPLE.YAML").forEach { fileName ->
+            val resolved = FileType.fromFileName(fileName)
+            assertEquals("Expected YAML for $fileName", FileType.YAML, resolved)
+            assertEquals(FormatCategory.CODE, resolved.studioCategory)
+            assertEquals(AccessTier.PREMIUM, resolved.accessTier)
         }
     }
 
@@ -53,7 +63,7 @@ class FormatMetadataTest {
 
     @Test
     fun unimplementedFutureFormatsRemainUnknown() {
-        val futureExtensions = listOf("odt", "ods", "odp", "rtf", "doc", "xls", "ppt", "yaml", "yml")
+        val futureExtensions = listOf("odt", "ods", "odp", "rtf", "doc", "xls", "ppt")
         futureExtensions.forEach { ext ->
             assertEquals(
                 "Extension .$ext must still resolve to FileType.UNKNOWN",
