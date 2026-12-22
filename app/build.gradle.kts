@@ -110,6 +110,8 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidsvg)
     implementation(libs.androidx.exifinterface)
+    implementation(platform(libs.sora.editor.bom))
+    implementation(libs.sora.editor)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
