@@ -163,6 +163,74 @@ class LegacyPptParserTest {
         }
     }
 
+    @Test
+    fun clampsOvershootingSlideContainerLengthToStreamBoundary() {
+        val body = atom(0x0FA8, "Recovered Slide".toByteArray(StandardCharsets.ISO_8859_1))
+        val slide = container(0x03EE, body)
+        // Inflate declared container length so it overshoots stream.size (incremental-save quirk).
+        val inflatedLen = int32LE(body.size + 8_192)
+        System.arraycopy(inflatedLen, 0, slide, 4, 4)
+
+        val ole2 = Ole2CompoundReaderTest.buildOle2V3(
+            streams = listOf("PowerPoint Document" to padRegular(slide))
+        )
+        val result = LegacyPptParser.parse(ole2)
+        assertEquals(1, result.slides.size)
+        assertEquals("Recovered Slide", result.slides[0].groups[0].text)
+    }
+
+    @Test
+    fun mergesSlideContainerAndSlideListWithTextWhileIgnoringNonZeroInstances() {
+        val slideListInst0 = container(
+            recType = 0x0FF0,
+            body = atom(0x03F3, ByteArray(12) + int32LE(101)) +
+                atom(0x0FA8, "Title From List".toByteArray(StandardCharsets.ISO_8859_1)) +
+                atom(0x0FA8, "Shared Bullet".toByteArray(StandardCharsets.ISO_8859_1)) +
+                atom(0x03F3, ByteArray(12) + int32LE(202)) +
+                atom(0x0FA8, "Slide 2 List".toByteArray(StandardCharsets.ISO_8859_1)),
+            recInst = 0
+        )
+        val masterListInst1 = container(
+            recType = 0x0FF0,
+            body = atom(0x03F3, ByteArray(12) + int32LE(999)) +
+                atom(0x0FA8, "Master Header Should Ignore".toByteArray(StandardCharsets.ISO_8859_1)),
+            recInst = 1
+        )
+        val notesListInst2 = container(
+            recType = 0x0FF0,
+            body = atom(0x03F3, ByteArray(12) + int32LE(888)) +
+                atom(0x0FA8, "Notes List Should Ignore".toByteArray(StandardCharsets.ISO_8859_1)),
+            recInst = 2
+        )
+        val slide1 = container(
+            0x03EE,
+            atom(0x0FA8, "Shared Bullet".toByteArray(StandardCharsets.ISO_8859_1)) +
+                atom(0x0FA8, "Shape From Container".toByteArray(StandardCharsets.ISO_8859_1))
+        )
+        val slide2 = container(
+            0x03EE,
+            atom(0x0FA8, "Slide 2 Container".toByteArray(StandardCharsets.ISO_8859_1))
+        )
+        val doc = container(0x03E8, slideListInst0 + masterListInst1 + notesListInst2 + slide1 + slide2)
+        val ole2 = Ole2CompoundReaderTest.buildOle2V3(
+            streams = listOf("PowerPoint Document" to padRegular(doc))
+        )
+
+        val result = LegacyPptParser.parse(ole2)
+        assertEquals(2, result.slides.size)
+        assertEquals(
+            listOf("Title From List", "Shared Bullet", "Shape From Container"),
+            result.slides[0].groups.map { it.text }
+        )
+        assertEquals(
+            listOf("Slide 2 List", "Slide 2 Container"),
+            result.slides[1].groups.map { it.text }
+        )
+        val allText = result.slides.flatMap { s -> s.groups.map { it.text } }.joinToString("\n")
+        assertFalse(allText.contains("Master Header Should Ignore"))
+        assertFalse(allText.contains("Notes List Should Ignore"))
+    }
+
     private fun assertPasswordProtected(bytes: ByteArray, label: String) {
         try {
             LegacyPptParser.parse(bytes)
@@ -175,9 +243,9 @@ class LegacyPptParserTest {
     private fun padRegular(data: ByteArray): ByteArray =
         if (data.size >= 4_200) data else data.copyOf(4_200)
 
-    private fun container(recType: Int, body: ByteArray): ByteArray =
+    private fun container(recType: Int, body: ByteArray, recInst: Int = 0): ByteArray =
         ByteArrayOutputStream().apply {
-            write(uint16LE(0x000F)) // recVer = 0xF (container)
+            write(uint16LE((recInst shl 4) or 0x000F)) // recVer = 0xF (container)
             write(uint16LE(recType))
             write(int32LE(body.size))
             write(body)

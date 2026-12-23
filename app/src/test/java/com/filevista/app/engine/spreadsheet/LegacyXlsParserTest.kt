@@ -137,6 +137,101 @@ class LegacyXlsParserTest {
         assertEquals("Sales", parsed.sheets[0].name)
     }
 
+    @Test
+    fun parsesSpreadsheetMl2003XmlAndRejectsXxePayloads() {
+        val xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+                      xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+              <Worksheet ss:Name="தமிழ்">
+                <Table>
+                  <Row>
+                    <Cell><Data ss:Type="String">Header</Data></Cell>
+                    <Cell ss:Index="3"><Data ss:Type="String">வணக்கம்</Data></Cell>
+                  </Row>
+                  <Row>
+                    <Cell><Data ss:Type="Number">125.5</Data></Cell>
+                  </Row>
+                </Table>
+              </Worksheet>
+            </Workbook>
+        """.trimIndent().toByteArray(StandardCharsets.UTF_8)
+
+        val parsed = LegacyXlsParser.parse(ByteArrayInputStream(xml))
+        assertFalse(parsed.sheetsTruncated)
+        assertEquals(1, parsed.sheets.size)
+        assertEquals("தமிழ்", parsed.sheets[0].name)
+        assertEquals(listOf("Header", "", "வணக்கம்"), parsed.sheets[0].rows[0])
+        assertEquals(listOf("125.5"), parsed.sheets[0].rows[1])
+
+        val xxe = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE workbook [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+            <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet">
+              <Worksheet Name="Evil"><Table><Row><Cell><Data>&xxe;</Data></Cell></Row></Table></Worksheet>
+            </Workbook>
+        """.trimIndent().toByteArray(StandardCharsets.UTF_8)
+        try {
+            LegacyXlsParser.parse(xxe)
+            fail("Expected IOException rejecting DOCTYPE/ENTITY in SpreadsheetML")
+        } catch (expected: IOException) {
+            assertTrue(
+                expected.message!!.contains("DOCTYPE") || expected.message!!.contains("ENTITY")
+            )
+        }
+    }
+
+    @Test
+    fun parsesHtmlTableDisguisedXlsWithEntities() {
+        val html = """
+            <!DOCTYPE html>
+            <html><body>
+              <table>
+                <tr><th>Item &amp; Tag</th><th>Note</th></tr>
+                <tr><td>A&nbsp;&lt;&nbsp;B</td><td><b>OK</b></td></tr>
+              </table>
+            </body></html>
+        """.trimIndent().toByteArray(StandardCharsets.UTF_8)
+
+        val parsed = LegacyXlsParser.parse(ByteArrayInputStream(html))
+        assertFalse(parsed.sheetsTruncated)
+        assertEquals(1, parsed.sheets.size)
+        assertEquals("Sheet 1", parsed.sheets[0].name)
+        assertEquals(listOf("Item & Tag", "Note"), parsed.sheets[0].rows[0])
+        assertEquals(listOf("A < B", "OK"), parsed.sheets[0].rows[1])
+    }
+
+    @Test
+    fun fallsBackToSequentialBofScanWhenBoundSheetPositionIsZero() {
+        val wb = buildSyntheticWorkbook(includeFilePass = false, tamilSstString = "FallbackOK")
+        // Zero out lbPlyPos in every BOUNDSHEET (0x0085) record inside workbook globals.
+        var offset = 0
+        while (offset + 4 <= wb.size) {
+            val recId = (wb[offset].toInt() and 0xFF) or ((wb[offset + 1].toInt() and 0xFF) shl 8)
+            val recLen = (wb[offset + 2].toInt() and 0xFF) or ((wb[offset + 3].toInt() and 0xFF) shl 8)
+            val dataStart = offset + 4
+            if (recId == 0x0085 && recLen >= 4 && dataStart + 4 <= wb.size) {
+                wb[dataStart] = 0
+                wb[dataStart + 1] = 0
+                wb[dataStart + 2] = 0
+                wb[dataStart + 3] = 0
+            }
+            if (recId == 0x000A) break
+            offset = dataStart + recLen
+        }
+
+        val ole2 = Ole2CompoundReaderTest.buildOle2V3(
+            streams = listOf("Workbook" to padToMinRegularStream(wb))
+        )
+        val parsed = LegacyXlsParser.parse(ole2)
+        assertEquals(2, parsed.sheets.size)
+        assertEquals("Sales", parsed.sheets[0].name)
+        assertEquals("HeaderA", parsed.sheets[0].rows[0][0])
+        assertEquals("FallbackOK", parsed.sheets[0].rows[0][1])
+        assertEquals("Notes", parsed.sheets[1].name)
+        assertEquals(listOf(listOf("SecondSheet")), parsed.sheets[1].rows)
+    }
+
     private fun buildSyntheticWorkbook(
         includeFilePass: Boolean,
         tamilSstString: String

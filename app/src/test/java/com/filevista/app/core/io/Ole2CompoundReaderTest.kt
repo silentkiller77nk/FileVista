@@ -119,6 +119,57 @@ class Ole2CompoundReaderTest {
         }
     }
 
+    @Test
+    fun readsRegularStreamWhenFinalSectorIsPartiallyTruncated() {
+        val payload = ByteArray(4_500) { idx -> ((idx * 13 + 7) % 251).toByte() }
+        val fullBytes = buildOle2V3(streams = listOf("WordDocument" to payload))
+        // Drop 100 bytes from the final sector (trailing FREESECT slots in the FAT sector)
+        // so the total length is no longer a multiple of 512 bytes.
+        val truncatedBytes = fullBytes.copyOf(fullBytes.size - 100)
+        assertTrue(truncatedBytes.size % 512 != 0)
+
+        val container = Ole2Container.open(truncatedBytes)
+        assertArrayEquals(payload, container.readStream("WordDocument"))
+    }
+
+    @Test
+    fun masksHigh32BitsGarbageOnV3DirectoryStreamSize() {
+        val payload = ByteArray(4_200) { idx -> ((idx * 5) % 256).toByte() }
+        val bytes = buildOle2V3(streams = listOf("Workbook" to payload))
+
+        val firstDirSector = Ole2Container.readInt32LE(bytes, 48)
+        val workbookEntryBase = (firstDirSector + 1) * 512 + 128 // entry 0 is Root Entry, entry 1 is Workbook
+        // Write non-zero garbage (with sign bit set) into upper 32 bits of streamSize (offset 124..127).
+        writeInt32LE(bytes, workbookEntryBase + 124, 0xDEADBEEF.toInt())
+
+        val container = Ole2Container.open(bytes)
+        assertArrayEquals(payload, container.readStream("Workbook"))
+    }
+
+    @Test
+    fun opensAndReadsRegularStreamWhenMiniFatIsCorruptWhileKeepingFatCycleRejection() {
+        val payload = ByteArray(4_500) { idx -> (idx % 199).toByte() }
+        val bytes = buildOle2V3(streams = listOf("PowerPoint Document" to payload))
+        // Corrupt header MiniFAT pointer (offset 60) and count (offset 64).
+        writeInt32LE(bytes, 60, 999_999)
+        writeInt32LE(bytes, 64, 2)
+
+        val container = Ole2Container.open(bytes)
+        assertArrayEquals(payload, container.readStream("PowerPoint Document"))
+
+        val cyclic = buildOle2V3(
+            streams = listOf("LoopStream" to ByteArray(5_000) { 0x41 }),
+            corruptFatLoop = true
+        )
+        val cyclicContainer = Ole2Container.open(cyclic)
+        try {
+            cyclicContainer.readStream("LoopStream")
+            fail("Expected IOException on cyclic FAT chain")
+        } catch (expected: IOException) {
+            assertEquals("Invalid or corrupted Office binary file.", expected.message)
+        }
+    }
+
     companion object {
         private const val SECTOR_SIZE = 512
         private const val MINI_SECTOR_SIZE = 64
