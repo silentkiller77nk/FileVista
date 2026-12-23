@@ -16,6 +16,9 @@ import com.filevista.app.data.SafFileRepository
 import com.filevista.app.data.editor.TextEditorCodec
 import com.filevista.app.data.model.FileItem
 import com.filevista.app.data.model.FileType
+import com.filevista.app.engine.document.LegacyDocParser
+import com.filevista.app.engine.document.OdtParser
+import com.filevista.app.engine.document.RtfParser
 import com.filevista.app.engine.image.ImageTechMetadata
 import com.filevista.app.engine.image.VectorSvgSandbox
 import com.filevista.app.engine.image.extractExifMetadata
@@ -82,6 +85,9 @@ class FilePreviewRepository(
         return when (FilePreviewRouter.route(file.name, effectiveMime)) {
             PreviewKind.PDF -> renderPdfPage(uri, 0)
             PreviewKind.DOCX -> readDocx(uri, file.sizeBytes)
+            PreviewKind.ODT -> readOdt(uri, file.sizeBytes)
+            PreviewKind.RTF -> readRtf(uri, file.sizeBytes)
+            PreviewKind.DOC -> readDoc(uri, file.sizeBytes)
             PreviewKind.XLSX -> readXlsx(uri, file.sizeBytes)
             PreviewKind.PPTX -> readPptx(uri, file.sizeBytes)
             PreviewKind.TEXT -> readText(uri, "TEXT")
@@ -116,12 +122,23 @@ class FilePreviewRepository(
                 throw IOException("This PDF page has invalid dimensions.")
             }
             val scale = min(
-                MAX_RENDER_DIMENSION.toFloat() / page.width,
-                MAX_RENDER_DIMENSION.toFloat() / page.height
-            ).coerceAtMost(1f)
+                PDF_TARGET_RENDER_SCALE,
+                min(
+                    MAX_PDF_RENDER_DIMENSION.toFloat() / page.width,
+                    MAX_PDF_RENDER_DIMENSION.toFloat() / page.height
+                )
+            )
+            var renderWidth = max(1, (page.width * scale).toInt())
+            var renderHeight = max(1, (page.height * scale).toInt())
+            val pixels = renderWidth.toLong() * renderHeight.toLong()
+            if (pixels > MAX_PDF_BITMAP_PIXELS) {
+                val factor = sqrt(MAX_PDF_BITMAP_PIXELS.toDouble() / pixels.toDouble())
+                renderWidth = max(1, (renderWidth * factor).toInt())
+                renderHeight = max(1, (renderHeight * factor).toInt())
+            }
             val created = Bitmap.createBitmap(
-                max(1, (page.width * scale).toInt()),
-                max(1, (page.height * scale).toInt()),
+                renderWidth,
+                renderHeight,
                 Bitmap.Config.ARGB_8888
             )
             bitmap = created
@@ -208,6 +225,41 @@ class FilePreviewRepository(
             maxBytes = MAX_OOXML_FILE_BYTES,
             errorMessage = OOXML_SIZE_LIMIT_MESSAGE
         ).use { DocxParser.parse(it) }
+    }
+
+    private fun readOdt(uri: Uri, sizeBytes: Long): PreviewContent.Docx {
+        ensureOoxmlSizeLimit(sizeBytes)
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IOException("Unable to open this ODT document.")
+        return SizeLimitedInputStream(
+            input = input,
+            maxBytes = MAX_OOXML_FILE_BYTES,
+            errorMessage = OOXML_SIZE_LIMIT_MESSAGE
+        ).use { OdtParser.parse(it) }
+    }
+
+    private fun readRtf(uri: Uri, sizeBytes: Long): PreviewContent.Docx {
+        if (sizeBytes > MAX_RTF_FILE_BYTES) {
+            throw IOException(RTF_SIZE_LIMIT_MESSAGE)
+        }
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IOException("Unable to open this RTF document.")
+        return SizeLimitedInputStream(
+            input = input,
+            maxBytes = MAX_RTF_FILE_BYTES,
+            errorMessage = RTF_SIZE_LIMIT_MESSAGE
+        ).use { RtfParser.parse(it) }
+    }
+
+    private fun readDoc(uri: Uri, sizeBytes: Long): PreviewContent.Docx {
+        ensureOoxmlSizeLimit(sizeBytes)
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IOException("Unable to open this DOC document.")
+        return SizeLimitedInputStream(
+            input = input,
+            maxBytes = MAX_OOXML_FILE_BYTES,
+            errorMessage = OOXML_SIZE_LIMIT_MESSAGE
+        ).use { LegacyDocParser.parse(it) }
     }
 
     private fun readXlsx(uri: Uri, sizeBytes: Long): PreviewContent.Xlsx {
@@ -667,12 +719,17 @@ class FilePreviewRepository(
 
         private const val MAX_IMAGE_BYTES = 32 * 1024 * 1024
         private const val MAX_OOXML_FILE_BYTES = 25L * 1024 * 1024
+        private const val MAX_RTF_FILE_BYTES = 10L * 1024 * 1024
+        private const val PDF_TARGET_RENDER_SCALE = 2.0f
+        private const val MAX_PDF_RENDER_DIMENSION = 2560
+        private const val MAX_PDF_BITMAP_PIXELS = 6_553_600L
         private const val MAX_RENDER_DIMENSION = 2048
         private const val MAX_BITMAP_PIXELS = 4_194_304L
         private const val MAX_CSV_ROWS = 200
         private const val MAX_CSV_COLUMNS = 24
         private const val MAX_JSON_DEPTH = 64
         private const val OOXML_SIZE_LIMIT_MESSAGE = "This document exceeds the 25 MB safe preview size limit."
+        private const val RTF_SIZE_LIMIT_MESSAGE = "This RTF document exceeds the 10 MB safe preview size limit."
         private const val IMAGE_SIZE_LIMIT_MESSAGE = "This image exceeds the 32 MB safe preview size limit."
 
         private val cleanupExecutor = Executors.newSingleThreadExecutor { runnable ->

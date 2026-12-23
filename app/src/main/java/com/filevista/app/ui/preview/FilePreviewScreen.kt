@@ -17,18 +17,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -44,9 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.filevista.app.R
 import com.filevista.app.core.format.FormatCategory
@@ -55,16 +49,16 @@ import com.filevista.app.ui.TestTags
 import com.filevista.app.ui.components.MAX_EDITABLE_FILE_BYTES
 import com.filevista.app.ui.files.FileDetailsDialog
 import com.filevista.app.ui.preview.components.CsvTablePreview
-import com.filevista.app.ui.preview.components.DocxPreview
 import com.filevista.app.ui.preview.components.PptxPreview
-import com.filevista.app.ui.preview.components.TextFilePreview
 import com.filevista.app.ui.preview.components.XlsxPreview
-import com.filevista.app.ui.preview.components.ZoomableBitmap
 import com.filevista.app.ui.theme.FileVistaTheme
 import com.filevista.app.ui.theme.badgeColor
 import com.filevista.app.ui.viewer.StudioTopBar
 import com.filevista.app.ui.viewer.ViewerErrorState
 import com.filevista.app.ui.viewer.code.CodeStudioUi
+import com.filevista.app.ui.viewer.document.PdfDocumentReaderUi
+import com.filevista.app.ui.viewer.document.RichDocumentReaderUi
+import com.filevista.app.ui.viewer.document.TextDocumentReaderUi
 import com.filevista.app.ui.viewer.image.ImageReviewerUi
 import com.filevista.app.ui.viewer.markup.HtmlStudioUi
 import com.filevista.app.ui.viewer.markup.XmlStudioUi
@@ -89,9 +83,18 @@ fun FilePreviewScreen(
     }
     var zoom by rememberSaveable(zoomKey) { mutableFloatStateOf(1f) }
     var showInfo by rememberSaveable { mutableStateOf(false) }
-    var imageChromeVisible by rememberSaveable(file.uriString) { mutableStateOf(true) }
+    var immersiveChromeVisible by rememberSaveable(file.uriString) { mutableStateOf(true) }
+    var docSearchOpen by rememberSaveable(file.uriString) { mutableStateOf(false) }
+    var docSettingsOpen by rememberSaveable(file.uriString) { mutableStateOf(false) }
 
     val isImageStudio = readyContent is PreviewContent.Image || readyContent is PreviewContent.Svg
+    val isPdfStudio = readyContent is PreviewContent.Pdf
+    val isReflowableDocStudio = readyContent is PreviewContent.Docx || (
+        readyContent is PreviewContent.Text &&
+            !readyContent.isHtml &&
+            !readyContent.language.equals("XML", ignoreCase = true) &&
+            file.fileType.studioCategory != FormatCategory.CODE
+        )
     val extension = file.name.substringAfterLast('.', "").uppercase()
         .ifBlank { stringResource(R.string.default_document_name) }
 
@@ -101,7 +104,7 @@ fun FilePreviewScreen(
             .testTag(TestTags.PREVIEW_SCREEN),
         topBar = {
             AnimatedVisibility(
-                visible = !isImageStudio || imageChromeVisible,
+                visible = !(isImageStudio || isPdfStudio) || immersiveChromeVisible,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -113,6 +116,22 @@ fun FilePreviewScreen(
                     onBack = onBack,
                     backButtonTestTag = TestTags.PREVIEW_BACK_BUTTON,
                     actions = {
+                        if (isReflowableDocStudio) {
+                            IconButton(
+                                onClick = { docSearchOpen = !docSearchOpen }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = "Search document"
+                                )
+                            }
+                            TextButton(onClick = { docSettingsOpen = true }) {
+                                Text(
+                                    text = "Aa",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                         // Phase 6B-2 (S1-A): the editor rejects files above 2 MB, so the
                         // Edit action is hidden for larger files (unknown size, e.g. -1 or
                         // 0, keeps Edit available and lets the editor report precisely).
@@ -238,11 +257,29 @@ fun FilePreviewScreen(
                                             formattedSize = file.formattedSize
                                         )
                                     }
-                                    else -> TextFilePreview(content)
+                                    else -> {
+                                        val isMarkdown = content.language.equals("Markdown", ignoreCase = true)
+                                        TextDocumentReaderUi(
+                                            content = content,
+                                            isMarkdown = isMarkdown,
+                                            searchOpen = docSearchOpen,
+                                            onCloseSearch = { docSearchOpen = false },
+                                            showSettingsSheet = docSettingsOpen,
+                                            onDismissSettingsSheet = { docSettingsOpen = false },
+                                            onRequestSettingsSheet = { docSettingsOpen = true }
+                                        )
+                                    }
                                 }
                             }
                             is PreviewContent.Csv -> CsvTablePreview(content)
-                            is PreviewContent.Docx -> DocxPreview(content)
+                            is PreviewContent.Docx -> RichDocumentReaderUi(
+                                content = content,
+                                searchOpen = docSearchOpen,
+                                onCloseSearch = { docSearchOpen = false },
+                                showSettingsSheet = docSettingsOpen,
+                                onDismissSettingsSheet = { docSettingsOpen = false },
+                                onRequestSettingsSheet = { docSettingsOpen = true }
+                            )
                             is PreviewContent.Xlsx -> XlsxPreview(content)
                             is PreviewContent.Pptx -> PptxPreview(content)
                             is PreviewContent.Image -> {
@@ -250,8 +287,8 @@ fun FilePreviewScreen(
                                     fileName = file.name,
                                     formattedSize = file.formattedSize,
                                     bitmapContent = content,
-                                    chromeVisible = imageChromeVisible,
-                                    onToggleChrome = { imageChromeVisible = !imageChromeVisible },
+                                    chromeVisible = immersiveChromeVisible,
+                                    onToggleChrome = { immersiveChromeVisible = !immersiveChromeVisible },
                                     showInfoSheet = showInfo,
                                     onDismissInfoSheet = { showInfo = false }
                                 )
@@ -261,70 +298,22 @@ fun FilePreviewScreen(
                                     fileName = file.name,
                                     formattedSize = file.formattedSize,
                                     svgContent = content,
-                                    chromeVisible = imageChromeVisible,
-                                    onToggleChrome = { imageChromeVisible = !imageChromeVisible },
+                                    chromeVisible = immersiveChromeVisible,
+                                    onToggleChrome = { immersiveChromeVisible = !immersiveChromeVisible },
                                     showInfoSheet = showInfo,
                                     onDismissInfoSheet = { showInfo = false }
                                 )
                             }
                             is PreviewContent.Pdf -> {
-                                if (isPaging) {
-                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    IconButton(
-                                        onClick = { viewModel.showPdfPage(content.pageIndex - 1) },
-                                        enabled = content.pageIndex > 0 && !isPaging,
-                                        modifier = Modifier.testTag(TestTags.PREVIEW_PDF_PREV_PAGE)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ChevronLeft,
-                                            contentDescription = stringResource(R.string.cd_prev_page)
-                                        )
-                                    }
-                                    Text(
-                                        text = stringResource(
-                                            R.string.preview_pdf_page,
-                                            content.pageIndex + 1,
-                                            content.pageCount
-                                        ),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        modifier = Modifier
-                                            .testTag(TestTags.PREVIEW_PDF_PAGE_LABEL)
-                                            .semantics { liveRegion = LiveRegionMode.Polite }
-                                    )
-                                    IconButton(
-                                        onClick = { viewModel.showPdfPage(content.pageIndex + 1) },
-                                        enabled = content.pageIndex < content.pageCount - 1 && !isPaging,
-                                        modifier = Modifier.testTag(TestTags.PREVIEW_PDF_NEXT_PAGE)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ChevronRight,
-                                            contentDescription = stringResource(R.string.cd_next_page)
-                                        )
-                                    }
-                                }
-                                ZoomControls(zoom = zoom, onZoomChange = { zoom = it })
-                                ZoomableBitmap(
-                                    bitmap = content.bitmap,
+                                PdfDocumentReaderUi(
+                                    content = content,
+                                    isPaging = isPaging,
                                     zoom = zoom,
                                     onZoomChange = { zoom = it },
-                                    resetKey = zoomKey,
-                                    contentDescription = stringResource(
-                                        R.string.preview_pdf_page,
-                                        content.pageIndex + 1,
-                                        content.pageCount
-                                    ),
-                                    paperSurface = true,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag(TestTags.PREVIEW_PDF)
+                                    onSelectPage = viewModel::showPdfPage,
+                                    zoomKey = zoomKey,
+                                    chromeVisible = immersiveChromeVisible,
+                                    onToggleChrome = { immersiveChromeVisible = !immersiveChromeVisible }
                                 )
                             }
                         }
@@ -336,36 +325,5 @@ fun FilePreviewScreen(
 
     if (showInfo && !isImageStudio) {
         FileDetailsDialog(file = file, onDismiss = { showInfo = false })
-    }
-}
-
-@Composable
-private fun ZoomControls(zoom: Float, onZoomChange: (Float) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        IconButton(
-            onClick = { onZoomChange((zoom - 0.25f).coerceAtLeast(1f)) },
-            enabled = zoom > 1f,
-            modifier = Modifier.testTag(TestTags.PREVIEW_ZOOM_OUT)
-        ) {
-            Icon(Icons.Default.Remove, contentDescription = stringResource(R.string.cd_zoom_out))
-        }
-        Text(
-            text = stringResource(R.string.preview_zoom_percent, (zoom * 100).toInt()),
-            style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.testTag(TestTags.PREVIEW_ZOOM_LABEL)
-        )
-        IconButton(
-            onClick = { onZoomChange((zoom + 0.25f).coerceAtMost(4f)) },
-            enabled = zoom < 4f,
-            modifier = Modifier.testTag(TestTags.PREVIEW_ZOOM_IN)
-        ) {
-            Icon(Icons.Default.Add, contentDescription = stringResource(R.string.cd_zoom_in))
-        }
     }
 }

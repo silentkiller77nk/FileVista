@@ -182,7 +182,7 @@ fun FileCard(
 fun fileIcon(fileType: FileType): ImageVector {
     return when (fileType) {
         FileType.PDF -> Icons.Default.PictureAsPdf
-        FileType.DOCX, FileType.PPTX -> Icons.Default.Description
+        FileType.DOCX, FileType.ODT, FileType.RTF, FileType.DOC, FileType.PPTX -> Icons.Default.Description
         FileType.TXT, FileType.MD -> Icons.AutoMirrored.Filled.Note
         FileType.CSV, FileType.XLSX -> Icons.Default.TableView
         FileType.JSON, FileType.XML, FileType.YAML, FileType.CSS, FileType.LOG, FileType.SQL -> Icons.Default.Code

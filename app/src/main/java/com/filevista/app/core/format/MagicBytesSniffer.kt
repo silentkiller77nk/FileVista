@@ -197,9 +197,12 @@ object MagicBytesSniffer {
     fun matchesExpected(expected: PreviewKind, sniff: SniffResult): Boolean = when (expected) {
         PreviewKind.PDF -> sniff.format == SniffedFormat.PDF
         PreviewKind.DOCX,
+        PreviewKind.ODT,
         PreviewKind.XLSX,
         PreviewKind.PPTX -> sniff.format == SniffedFormat.ZIP_CONTAINER ||
             (sniff.format == SniffedFormat.OLE2_LEGACY_OFFICE && sniff.isPasswordProtected)
+        PreviewKind.RTF -> sniff.format == SniffedFormat.RTF
+        PreviewKind.DOC -> sniff.format == SniffedFormat.OLE2_LEGACY_OFFICE
         PreviewKind.IMAGE -> sniff.format == SniffedFormat.PNG ||
             sniff.format == SniffedFormat.JPEG ||
             sniff.format == SniffedFormat.WEBP ||

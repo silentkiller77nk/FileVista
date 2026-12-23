@@ -21,8 +21,8 @@ enum class FileCategory(
 
 /**
  * Single source of truth for supported file types in FileVista.
- * Audio, video, and unsupported legacy binary Office formats (DOC/RTF/XLS) are excluded.
- * All text, markup, data, and code formats support editing; documents, spreadsheets (XLSX),
+ * Audio and video formats are excluded. All text, markup, data, and code formats
+ * support editing; documents (PDF, DOCX, ODT, RTF, DOC), spreadsheets (XLSX),
  * presentations, images, and SVGs are read-only.
  */
 enum class FileType(
@@ -58,6 +58,40 @@ enum class FileType(
         mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         badgeColor = 0xFF2563EB,
         previewKind = PreviewKind.DOCX,
+        studioCategory = FormatCategory.DOCUMENT,
+        accessTier = AccessTier.PREMIUM
+    ),
+    ODT(
+        extension = "odt",
+        displayName = "ODT",
+        category = FileCategory.DOCUMENTS,
+        canEdit = false,
+        mimeType = "application/vnd.oasis.opendocument.text",
+        badgeColor = 0xFF2563EB,
+        previewKind = PreviewKind.ODT,
+        studioCategory = FormatCategory.DOCUMENT,
+        accessTier = AccessTier.PREMIUM
+    ),
+    RTF(
+        extension = "rtf",
+        displayName = "RTF",
+        category = FileCategory.DOCUMENTS,
+        canEdit = false,
+        mimeType = "application/rtf",
+        badgeColor = 0xFF2563EB,
+        previewKind = PreviewKind.RTF,
+        aliasMimeTypes = setOf("text/rtf"),
+        studioCategory = FormatCategory.DOCUMENT,
+        accessTier = AccessTier.PREMIUM
+    ),
+    DOC(
+        extension = "doc",
+        displayName = "DOC",
+        category = FileCategory.DOCUMENTS,
+        canEdit = false,
+        mimeType = "application/msword",
+        badgeColor = 0xFF2563EB,
+        previewKind = PreviewKind.DOC,
         studioCategory = FormatCategory.DOCUMENT,
         accessTier = AccessTier.PREMIUM
     ),

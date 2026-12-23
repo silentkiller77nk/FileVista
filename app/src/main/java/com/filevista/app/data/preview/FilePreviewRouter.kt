@@ -5,6 +5,9 @@ import com.filevista.app.data.model.FileType
 enum class PreviewKind {
     PDF,
     DOCX,
+    ODT,
+    RTF,
+    DOC,
     XLSX,
     PPTX,
     TEXT,

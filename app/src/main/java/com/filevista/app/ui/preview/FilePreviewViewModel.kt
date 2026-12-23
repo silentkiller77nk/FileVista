@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.filevista.app.core.io.ByteBudgetLruCache
 import com.filevista.app.data.model.FileItem
 import com.filevista.app.data.preview.FilePreviewRepository
 import com.filevista.app.data.preview.FilePreviewRouter
@@ -74,10 +75,30 @@ class FilePreviewViewModel(
     val isPaging: StateFlow<Boolean> = _isPaging.asStateFlow()
 
     private var loadJob: Job? = null
+    private var prefetchJob: Job? = null
     private var recycleJob: Job? = null
     private var lastFailedPdfPage: Int? = null
     private var activePdfBitmap: Bitmap? = null
     private var pendingRecycleBitmap: Bitmap? = null
+    private var cachedPdfPageCount: Int = 0
+    private var cachedPdfUri: String? = null
+    private val cachedByIndex = HashMap<Int, Bitmap>()
+    private val pdfPageCache = ByteBudgetLruCache<Int, Bitmap>(
+        maxBytes = PDF_PAGE_CACHE_MAX_BYTES,
+        sizeOf = { _, bitmap -> safeBitmapByteSize(bitmap) },
+        onEvict = { key, evicted ->
+            if (cachedByIndex[key] === evicted) {
+                cachedByIndex.remove(key)
+            }
+            if (
+                evicted !== activePdfBitmap &&
+                evicted !== pendingRecycleBitmap &&
+                cachedByIndex.values.none { it === evicted }
+            ) {
+                safeRecycle(evicted)
+            }
+        }
+    )
 
     init {
         load()
@@ -94,14 +115,24 @@ class FilePreviewViewModel(
 
     fun load(forceMetadataRefresh: Boolean = false) {
         loadJob?.cancel()
+        prefetchJob?.cancel()
         lastFailedPdfPage = null
         _isPaging.value = false
+        clearPdfPageCache()
         loadJob = viewModelScope.launch {
             _state.value = PreviewUiState.Loading
             try {
                 val targetFile = resolveTargetFile(forceMetadataRefresh)
                 val content = withContext(Dispatchers.IO) { loadContent(targetFile) }
-                trackPdfBitmap((content as? PreviewContent.Pdf)?.bitmap)
+                if (content is PreviewContent.Pdf) {
+                    cachedPdfUri = targetFile.uriString
+                    cachedPdfPageCount = content.pageCount
+                    cachePdfPage(content.pageIndex, content.bitmap)
+                    trackPdfBitmap(content.bitmap)
+                    schedulePdfPrefetch(targetFile, content.pageIndex + 1, content.pageCount)
+                } else {
+                    trackPdfBitmap(null)
+                }
                 _state.value = PreviewUiState.Ready(content)
             } catch (error: CancellationException) {
                 throw error
@@ -121,16 +152,38 @@ class FilePreviewViewModel(
             ?: return
         val requestedPage = pageIndex.coerceIn(0, (current.pageCount - 1).coerceAtLeast(0))
         if (requestedPage == current.pageIndex) return
+
+        val targetFile = _currentFile.value
+        val cached = if (cachedPdfUri == targetFile.uriString) {
+            pdfPageCache.get(requestedPage)?.takeIf { !safeIsRecycled(it) }
+        } else {
+            null
+        }
+        if (cached != null) {
+            loadJob?.cancel()
+            lastFailedPdfPage = null
+            trackPdfBitmap(cached)
+            _state.value = PreviewUiState.Ready(
+                PreviewContent.Pdf(cached, requestedPage, current.pageCount)
+            )
+            schedulePdfPrefetch(targetFile, requestedPage + 1, current.pageCount)
+            return
+        }
+
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _isPaging.value = true
             try {
                 val page = withContext(Dispatchers.IO) {
-                    renderPdfPageContent(_currentFile.value, requestedPage)
+                    renderPdfPageContent(targetFile, requestedPage)
                 }
                 lastFailedPdfPage = null
+                cachedPdfUri = targetFile.uriString
+                cachedPdfPageCount = page.pageCount
+                cachePdfPage(page.pageIndex, page.bitmap)
                 trackPdfBitmap(page.bitmap)
                 _state.value = PreviewUiState.Ready(page)
+                schedulePdfPrefetch(targetFile, page.pageIndex + 1, page.pageCount)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -159,8 +212,12 @@ class FilePreviewViewModel(
                     renderPdfPageContent(targetFile, pageIndex)
                 }
                 lastFailedPdfPage = null
+                cachedPdfUri = targetFile.uriString
+                cachedPdfPageCount = page.pageCount
+                cachePdfPage(page.pageIndex, page.bitmap)
                 trackPdfBitmap(page.bitmap)
                 _state.value = PreviewUiState.Ready(page)
+                schedulePdfPrefetch(targetFile, page.pageIndex + 1, page.pageCount)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -195,22 +252,75 @@ class FilePreviewViewModel(
 
     private fun trackPdfBitmap(newBitmap: Bitmap?) {
         val oldActive = activePdfBitmap
-        if (oldActive != null && oldActive !== newBitmap) {
+        if (oldActive != null && oldActive !== newBitmap && !isCachedBitmap(oldActive)) {
             pendingRecycleBitmap?.let { stale ->
-                if (stale !== newBitmap) safeRecycle(stale)
+                if (stale !== newBitmap && !isCachedBitmap(stale)) safeRecycle(stale)
             }
             pendingRecycleBitmap = oldActive
             recycleJob?.cancel()
             recycleJob = viewModelScope.launch {
                 delay(BITMAP_RECYCLE_DELAY_MS)
                 val toRecycle = pendingRecycleBitmap
-                if (toRecycle != null && toRecycle !== activePdfBitmap) {
+                if (toRecycle != null && toRecycle !== activePdfBitmap && !isCachedBitmap(toRecycle)) {
                     pendingRecycleBitmap = null
                     safeRecycle(toRecycle)
                 }
             }
         }
         activePdfBitmap = newBitmap
+    }
+
+    private fun cachePdfPage(pageIndex: Int, bitmap: Bitmap) {
+        if (safeIsRecycled(bitmap)) return
+        val previous = cachedByIndex.put(pageIndex, bitmap)
+        val inserted = pdfPageCache.put(pageIndex, bitmap)
+        if (!inserted) {
+            if (previous != null) cachedByIndex[pageIndex] = previous else cachedByIndex.remove(pageIndex)
+        }
+    }
+
+    private fun schedulePdfPrefetch(file: FileItem, nextPageIndex: Int, pageCount: Int) {
+        if (nextPageIndex !in 0 until pageCount) return
+        if (cachedPdfUri == file.uriString && pdfPageCache.get(nextPageIndex) != null) return
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch {
+            try {
+                val prefetched = withContext(Dispatchers.IO) {
+                    renderPdfPageContent(file, nextPageIndex)
+                }
+                if (cachedPdfUri == file.uriString && prefetched.pageCount == cachedPdfPageCount) {
+                    cachePdfPage(prefetched.pageIndex, prefetched.bitmap)
+                } else if (prefetched.bitmap !== activePdfBitmap) {
+                    safeRecycle(prefetched.bitmap)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Throwable) {
+                // Best-effort prefetch; foreground paging surfaces any real error.
+            }
+        }
+    }
+
+    private fun isCachedBitmap(bitmap: Bitmap): Boolean = cachedByIndex.values.any { it === bitmap }
+
+    private fun clearPdfPageCache() {
+        cachedPdfUri = null
+        cachedPdfPageCount = 0
+        pdfPageCache.clear()
+        cachedByIndex.clear()
+    }
+
+    private fun safeBitmapByteSize(bitmap: Bitmap): Int = try {
+        bitmap.allocationByteCount.coerceAtLeast(0)
+    } catch (_: RuntimeException) {
+        // Fallback for JVM unit tests with unmocked Bitmap.
+        0
+    }
+
+    private fun safeIsRecycled(bitmap: Bitmap): Boolean = try {
+        bitmap.isRecycled
+    } catch (_: RuntimeException) {
+        false
     }
 
     private fun safeRecycle(bitmap: Bitmap) {
@@ -314,16 +424,20 @@ class FilePreviewViewModel(
 
     override fun onCleared() {
         loadJob?.cancel()
+        prefetchJob?.cancel()
         recycleJob?.cancel()
         pendingRecycleBitmap?.let(::safeRecycle)
         pendingRecycleBitmap = null
-        activePdfBitmap?.let(::safeRecycle)
+        val active = activePdfBitmap
         activePdfBitmap = null
+        clearPdfPageCache()
+        active?.let(::safeRecycle)
         closeResources()
     }
 
     private companion object {
         const val BITMAP_RECYCLE_DELAY_MS = 300L
+        const val PDF_PAGE_CACHE_MAX_BYTES = 28 * 1024 * 1024
 
         /**
          * Phase 7B: substrings of deterministic preview failures. "safe preview size limit"

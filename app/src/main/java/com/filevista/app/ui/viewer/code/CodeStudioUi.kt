@@ -6,6 +6,7 @@ import android.view.ViewGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -80,6 +82,56 @@ private enum class CodeViewMode {
     TREE
 }
 
+private enum class LogSeverityFilter {
+    ALL,
+    ERROR,
+    WARN,
+    INFO
+}
+
+private data class LogLineAnalysis(
+    val errorCount: Int,
+    val warnCount: Int,
+    val infoCount: Int,
+    val lines: List<Pair<LogSeverityFilter?, String>>
+)
+
+private val LOG_ERROR_REGEX = Regex("""\b(ERROR|FATAL|SEVERE)\b""", RegexOption.IGNORE_CASE)
+private val LOG_WARN_REGEX = Regex("""\b(WARN|WARNING)\b""", RegexOption.IGNORE_CASE)
+private val LOG_INFO_REGEX = Regex("""\bINFO\b""", RegexOption.IGNORE_CASE)
+
+private fun analyzeLogLines(source: String): LogLineAnalysis {
+    val rawLines = source.split('\n')
+    var errors = 0
+    var warns = 0
+    var infos = 0
+    val tagged = ArrayList<Pair<LogSeverityFilter?, String>>(rawLines.size)
+    for (line in rawLines) {
+        val severity = when {
+            LOG_ERROR_REGEX.containsMatchIn(line) -> {
+                errors++
+                LogSeverityFilter.ERROR
+            }
+            LOG_WARN_REGEX.containsMatchIn(line) -> {
+                warns++
+                LogSeverityFilter.WARN
+            }
+            LOG_INFO_REGEX.containsMatchIn(line) -> {
+                infos++
+                LogSeverityFilter.INFO
+            }
+            else -> null
+        }
+        tagged.add(severity to line)
+    }
+    return LogLineAnalysis(
+        errorCount = errors,
+        warnCount = warns,
+        infoCount = infos,
+        lines = tagged
+    )
+}
+
 private data class EditorBoundState(
     val source: String,
     val language: CodeLanguage,
@@ -99,9 +151,11 @@ fun CodeStudioUi(
 ) {
     val codeLanguage = remember(content.language) { CodeLanguage.fromLabel(content.language) }
     val supportsTree = codeLanguage == CodeLanguage.JSON || codeLanguage == CodeLanguage.YAML
+    val isLog = codeLanguage == CodeLanguage.LOG
     val isAppDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     var viewMode by rememberSaveable(codeLanguage) { mutableStateOf(CodeViewMode.CODE) }
+    var logFilter by rememberSaveable(content.value) { mutableStateOf(LogSeverityFilter.ALL) }
     var useDarkCodeTheme by rememberSaveable(isAppDark) { mutableStateOf(isAppDark) }
     var wordWrap by rememberSaveable { mutableStateOf(false) }
     var cursorLine by rememberSaveable { mutableIntStateOf(1) }
@@ -110,6 +164,22 @@ fun CodeStudioUi(
         mutableStateOf(false)
     }
     var copiedPathNotice by remember { mutableStateOf<String?>(null) }
+
+    val logAnalysis = remember(content.value, isLog) {
+        if (isLog) analyzeLogLines(content.value) else null
+    }
+    val displayedSource = remember(content.value, logAnalysis, logFilter) {
+        if (logAnalysis == null || logFilter == LogSeverityFilter.ALL) {
+            content.value
+        } else {
+            val filtered = logAnalysis.lines
+                .asSequence()
+                .filter { it.first == logFilter }
+                .map { it.second }
+                .joinToString("\n")
+            filtered.ifEmpty { "No ${logFilter.name} log lines matched." }
+        }
+    }
 
     val infoMessage = remember(content.warning, content.truncated) {
         when {
@@ -146,6 +216,14 @@ fun CodeStudioUi(
             )
         }
 
+        if (isLog && logAnalysis != null) {
+            LogSeverityFilterStrip(
+                analysis = logAnalysis,
+                selected = logFilter,
+                onSelect = { logFilter = it }
+            )
+        }
+
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -162,7 +240,7 @@ fun CodeStudioUi(
                 }
                 else -> {
                     SoraReadOnlyCodeView(
-                        source = content.value,
+                        source = displayedSource,
                         language = codeLanguage,
                         darkScheme = useDarkCodeTheme,
                         wordWrap = wordWrap,
@@ -277,6 +355,82 @@ private fun CodeTreeModeStrip(
             }
         }
         HorizontalDivider(thickness = 1.dp, color = extendedColors.borderHairline)
+    }
+}
+
+@Composable
+private fun LogSeverityFilterStrip(
+    analysis: LogLineAnalysis,
+    selected: LogSeverityFilter,
+    onSelect: (LogSeverityFilter) -> Unit
+) {
+    val extendedColors = FileVistaTheme.colors
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(extendedColors.chromeSurface)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LogFilterChip(
+                label = "All",
+                accentColor = extendedColors.primaryAccent,
+                selected = selected == LogSeverityFilter.ALL,
+                onClick = { onSelect(LogSeverityFilter.ALL) }
+            )
+            LogFilterChip(
+                label = "ERROR (${analysis.errorCount})",
+                accentColor = Color(0xFFEF4444),
+                selected = selected == LogSeverityFilter.ERROR,
+                onClick = { onSelect(LogSeverityFilter.ERROR) }
+            )
+            LogFilterChip(
+                label = "WARN (${analysis.warnCount})",
+                accentColor = Color(0xFFF59E0B),
+                selected = selected == LogSeverityFilter.WARN,
+                onClick = { onSelect(LogSeverityFilter.WARN) }
+            )
+            LogFilterChip(
+                label = "INFO (${analysis.infoCount})",
+                accentColor = Color(0xFF3B82F6),
+                selected = selected == LogSeverityFilter.INFO,
+                onClick = { onSelect(LogSeverityFilter.INFO) }
+            )
+        }
+        HorizontalDivider(thickness = 1.dp, color = extendedColors.borderHairline)
+    }
+}
+
+@Composable
+private fun LogFilterChip(
+    label: String,
+    accentColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val bgColor = if (selected) accentColor.copy(alpha = 0.16f) else Color.Transparent
+    val borderColor = if (selected) accentColor else FileVistaTheme.colors.borderHairline
+    val textColor = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = textColor,
+            maxLines = 1
+        )
     }
 }
 
