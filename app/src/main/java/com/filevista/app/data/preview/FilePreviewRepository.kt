@@ -12,6 +12,8 @@ import android.os.ParcelFileDescriptor
 import androidx.exifinterface.media.ExifInterface
 import com.caverock.androidsvg.SVG
 import com.caverock.androidsvg.SVGParseException
+import com.filevista.app.core.format.MagicBytesSniffer
+import com.filevista.app.core.format.SniffedFormat
 import com.filevista.app.data.SafFileRepository
 import com.filevista.app.data.editor.TextEditorCodec
 import com.filevista.app.data.model.FileItem
@@ -37,6 +39,7 @@ import java.io.InputStream
 import java.nio.charset.CharacterCodingException
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.zip.ZipInputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -261,13 +264,24 @@ class FilePreviewRepository(
 
     private fun readDoc(uri: Uri, sizeBytes: Long): PreviewContent.Docx {
         ensureOoxmlSizeLimit(sizeBytes)
-        val input = contentResolver.openInputStream(uri)
-            ?: throw IOException("Unable to open this DOC document.")
-        return SizeLimitedInputStream(
-            input = input,
-            maxBytes = MAX_OOXML_FILE_BYTES,
-            errorMessage = OOXML_SIZE_LIMIT_MESSAGE
-        ).use { LegacyDocParser.parse(it) }
+        val bounded = readOfficeBytes(uri, "Unable to open this DOC document.")
+        val sniff = MagicBytesSniffer.sniff(bounded)
+        return when (sniff.format) {
+            SniffedFormat.ZIP_CONTAINER -> {
+                if (hasZipEntry(bounded, "content.xml")) {
+                    OdtParser.parse(ByteArrayInputStream(bounded))
+                } else {
+                    DocxParser.parse(ByteArrayInputStream(bounded))
+                }
+            }
+            SniffedFormat.RTF -> {
+                if (bounded.size.toLong() > MAX_RTF_FILE_BYTES) {
+                    throw IOException(RTF_SIZE_LIMIT_MESSAGE)
+                }
+                RtfParser.parse(ByteArrayInputStream(bounded))
+            }
+            else -> LegacyDocParser.parse(bounded)
+        }
     }
 
     private fun readXlsx(uri: Uri, sizeBytes: Long): PreviewContent.Xlsx {
@@ -294,13 +308,18 @@ class FilePreviewRepository(
 
     private fun readXls(uri: Uri, sizeBytes: Long): PreviewContent.Xlsx {
         ensureOoxmlSizeLimit(sizeBytes)
-        val input = contentResolver.openInputStream(uri)
-            ?: throw IOException("Unable to open this XLS workbook.")
-        return SizeLimitedInputStream(
-            input = input,
-            maxBytes = MAX_OOXML_FILE_BYTES,
-            errorMessage = OOXML_SIZE_LIMIT_MESSAGE
-        ).use { LegacyXlsParser.parse(it) }
+        val bounded = readOfficeBytes(uri, "Unable to open this XLS workbook.")
+        val sniff = MagicBytesSniffer.sniff(bounded)
+        return if (sniff.format == SniffedFormat.ZIP_CONTAINER) {
+            if (hasZipEntry(bounded, "content.xml")) {
+                OdsParser.parse(ByteArrayInputStream(bounded))
+            } else {
+                XlsxParser.parse(ByteArrayInputStream(bounded))
+            }
+        } else {
+            // Handles genuine OLE2 BIFF files plus SpreadsheetML XML, HTML table .xls, and delimited text.
+            LegacyXlsParser.parse(bounded)
+        }
     }
 
     private fun readPptx(uri: Uri, sizeBytes: Long): PreviewContent.Pptx {
@@ -327,13 +346,48 @@ class FilePreviewRepository(
 
     private fun readPpt(uri: Uri, sizeBytes: Long): PreviewContent.Pptx {
         ensureOoxmlSizeLimit(sizeBytes)
+        val bounded = readOfficeBytes(uri, "Unable to open this PPT presentation.")
+        val sniff = MagicBytesSniffer.sniff(bounded)
+        return if (sniff.format == SniffedFormat.ZIP_CONTAINER) {
+            if (hasZipEntry(bounded, "content.xml")) {
+                OdpParser.parse(ByteArrayInputStream(bounded))
+            } else {
+                PptxParser.parse(ByteArrayInputStream(bounded))
+            }
+        } else {
+            LegacyPptParser.parse(bounded)
+        }
+    }
+
+    private fun readOfficeBytes(uri: Uri, openErrorMessage: String): ByteArray {
         val input = contentResolver.openInputStream(uri)
-            ?: throw IOException("Unable to open this PPT presentation.")
-        return SizeLimitedInputStream(
+            ?: throw IOException(openErrorMessage)
+        val bounded = SizeLimitedInputStream(
             input = input,
             maxBytes = MAX_OOXML_FILE_BYTES,
             errorMessage = OOXML_SIZE_LIMIT_MESSAGE
-        ).use { LegacyPptParser.parse(it) }
+        ).use { BoundedInputReader.read(it, MAX_OOXML_FILE_BYTES.toInt()) }
+        if (bounded.truncated) {
+            throw IOException(OOXML_SIZE_LIMIT_MESSAGE)
+        }
+        return bounded.bytes
+    }
+
+    private fun hasZipEntry(bytes: ByteArray, entryName: String): Boolean {
+        return try {
+            ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+                var seen = 0
+                while (seen < 200) {
+                    val entry = zip.nextEntry ?: break
+                    seen++
+                    if (entry.name.trimStart('/') == entryName) return true
+                    zip.closeEntry()
+                }
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun ensureOoxmlSizeLimit(sizeBytes: Long) {

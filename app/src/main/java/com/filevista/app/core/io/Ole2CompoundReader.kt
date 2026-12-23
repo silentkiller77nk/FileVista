@@ -15,8 +15,8 @@ class Ole2Container private constructor(
     private val miniSectorSize: Int,
     private val miniStreamCutoff: Int,
     private val fat: IntArray,
-    private val miniFat: IntArray,
-    private val miniStream: ByteArray,
+    private val firstMiniFatSector: Int,
+    private val numMiniFatSectors: Int,
     private val directoryEntries: List<DirectoryEntry>
 ) {
     private data class DirectoryEntry(
@@ -26,15 +26,71 @@ class Ole2Container private constructor(
         val streamSize: Long
     )
 
-    private val streamsByLowerName: Map<String, DirectoryEntry> = buildMap {
-        for (entry in directoryEntries) {
-            if (entry.objectType == OBJECT_TYPE_STREAM && entry.name.isNotEmpty()) {
-                putIfAbsent(entry.name.lowercase(), entry)
+    private val miniFat: IntArray by lazy {
+        if (firstMiniFatSector < 0 || numMiniFatSectors <= 0) {
+            IntArray(0)
+        } else {
+            try {
+                val miniFatBytes = readRegularChain(
+                    data = data,
+                    fat = fat,
+                    sectorSize = sectorSize,
+                    startSector = firstMiniFatSector,
+                    expectedSize = null,
+                    maxBytes = MAX_STREAM_BYTES,
+                    zeroPadPartialFinal = false
+                )
+                IntArray(miniFatBytes.size / 4) { idx -> readInt32LE(miniFatBytes, idx * 4) }
+            } catch (_: IOException) {
+                IntArray(0)
             }
         }
     }
 
-    fun hasStream(name: String): Boolean = name.lowercase() in streamsByLowerName
+    private val miniStream: ByteArray by lazy {
+        val rootEntry = directoryEntries.firstOrNull { it.objectType == OBJECT_TYPE_ROOT }
+        if (
+            rootEntry == null ||
+            rootEntry.startSector < 0 ||
+            rootEntry.streamSize <= 0L ||
+            rootEntry.streamSize > MAX_STREAM_BYTES.toLong()
+        ) {
+            ByteArray(0)
+        } else {
+            try {
+                // Bound safely by available chain bytes so a minor MiniStream length quirk never
+                // blocks reading regular FAT streams such as "Workbook" or "PowerPoint Document".
+                readRegularChain(
+                    data = data,
+                    fat = fat,
+                    sectorSize = sectorSize,
+                    startSector = rootEntry.startSector,
+                    expectedSize = null,
+                    maxBytes = rootEntry.streamSize.toInt().coerceAtMost(MAX_STREAM_BYTES),
+                    zeroPadPartialFinal = false
+                )
+            } catch (_: IOException) {
+                ByteArray(0)
+            }
+        }
+    }
+
+    private val streamsByLowerName: Map<String, DirectoryEntry> = buildMap {
+        for (entry in directoryEntries) {
+            if (entry.objectType == OBJECT_TYPE_STREAM && entry.name.isNotEmpty()) {
+                putIfAbsent(entry.name.lowercase(), entry)
+                val trimmed = entry.name.trim().lowercase()
+                if (trimmed.isNotEmpty()) {
+                    putIfAbsent(trimmed, entry)
+                }
+            }
+        }
+    }
+
+    fun hasStream(name: String): Boolean {
+        val key = name.lowercase()
+        return key in streamsByLowerName || key.trim() in streamsByLowerName
+    }
 
     fun listStreamNames(): List<String> = directoryEntries
         .asSequence()
@@ -46,13 +102,18 @@ class Ole2Container private constructor(
         hasStream("EncryptedPackage") && hasStream("EncryptionInfo")
 
     fun readStream(name: String, maxBytes: Int = MAX_STREAM_BYTES): ByteArray? {
-        val entry = streamsByLowerName[name.lowercase()] ?: return null
+        val lower = name.lowercase()
+        val entry = streamsByLowerName[lower]
+            ?: streamsByLowerName[lower.trim()]
+            ?: return null
         if (entry.streamSize < 0L || entry.streamSize > maxBytes.toLong()) {
             throw IOException(CORRUPT_MESSAGE)
         }
         val size = entry.streamSize.toInt()
-        if (size == 0) return ByteArray(0)
-        return if (size < miniStreamCutoff && miniStream.isNotEmpty()) {
+        if (size == 0 || entry.startSector == ENDOFCHAIN || entry.startSector == FREESECT) {
+            return ByteArray(0)
+        }
+        return if (size < miniStreamCutoff && miniStream.isNotEmpty() && miniFat.isNotEmpty()) {
             readMiniChain(miniStream, miniFat, miniSectorSize, entry.startSector, size)
         } else {
             readRegularChain(data, fat, sectorSize, entry.startSector, size)
@@ -73,6 +134,8 @@ class Ole2Container private constructor(
         private const val OBJECT_TYPE_STREAM = 2
         private const val OBJECT_TYPE_ROOT = 5
 
+        private const val DIFSECT = -4    // 0xFFFFFFFC
+        private const val FATSECT = -3    // 0xFFFFFFFD
         private const val ENDOFCHAIN = -2 // 0xFFFFFFFE
         private const val FREESECT = -1   // 0xFFFFFFFF
 
@@ -80,6 +143,14 @@ class Ole2Container private constructor(
             0xD0.toByte(), 0xCF.toByte(), 0x11, 0xE0.toByte(),
             0xA1.toByte(), 0xB1.toByte(), 0x1A, 0xE1.toByte()
         )
+
+        fun hasOle2Signature(bytes: ByteArray, length: Int = bytes.size): Boolean {
+            if (length < OLE2_SIGNATURE.size || bytes.size < OLE2_SIGNATURE.size) return false
+            for (i in OLE2_SIGNATURE.indices) {
+                if (bytes[i] != OLE2_SIGNATURE[i]) return false
+            }
+            return true
+        }
 
         fun open(
             input: InputStream,
@@ -96,10 +167,8 @@ class Ole2Container private constructor(
             if (bytes.size < HEADER_SIZE || bytes.size > MAX_CONTAINER_BYTES) {
                 throw IOException(CORRUPT_MESSAGE)
             }
-            for (i in OLE2_SIGNATURE.indices) {
-                if (bytes[i] != OLE2_SIGNATURE[i]) {
-                    throw IOException(CORRUPT_MESSAGE)
-                }
+            if (!hasOle2Signature(bytes)) {
+                throw IOException(CORRUPT_MESSAGE)
             }
 
             val majorVersion = readUInt16LE(bytes, 26)
@@ -107,14 +176,19 @@ class Ole2Container private constructor(
             val miniSectorShift = readUInt16LE(bytes, 32)
             val sectorSize = when {
                 sectorShift == 9 && (majorVersion == 3 || majorVersion == 0) -> 512
-                sectorShift == 12 && majorVersion == 4 -> 4096
+                sectorShift == 12 && majorVersion >= 4 -> 4096
                 sectorShift == 9 -> 512
                 sectorShift == 12 -> 4096
                 else -> throw IOException(CORRUPT_MESSAGE)
             }
             val miniSectorSize = if (miniSectorShift == 6) 64 else throw IOException(CORRUPT_MESSAGE)
-            val numSectors = ((bytes.size.toLong() - sectorSize.toLong()) / sectorSize.toLong())
-                .coerceAtLeast(0L).toInt()
+            val bodyBytes = bytes.size.toLong() - sectorSize.toLong()
+            val numSectors = if (bodyBytes > 0L) {
+                // Include a partial final sector (common in real-world .xls/.ppt files).
+                ((bodyBytes + sectorSize.toLong() - 1L) / sectorSize.toLong()).toInt()
+            } else {
+                0
+            }
             if (numSectors <= 0) {
                 throw IOException(CORRUPT_MESSAGE)
             }
@@ -149,7 +223,12 @@ class Ole2Container private constructor(
                 val baseOffset = sectorOffset(fatSid, sectorSize, bytes.size)
                 val destBase = idx * entriesPerSector
                 for (j in 0 until entriesPerSector) {
-                    fat[destBase + j] = readInt32LE(bytes, baseOffset + j * 4)
+                    val entryOffset = baseOffset + j * 4
+                    fat[destBase + j] = if (entryOffset + 4 <= bytes.size) {
+                        readInt32LE(bytes, entryOffset)
+                    } else {
+                        FREESECT
+                    }
                 }
             }
 
@@ -159,44 +238,12 @@ class Ole2Container private constructor(
                 sectorSize = sectorSize,
                 startSector = firstDirSector,
                 expectedSize = null,
-                maxBytes = MAX_DIRECTORY_ENTRIES * DIR_ENTRY_SIZE
+                maxBytes = MAX_DIRECTORY_ENTRIES * DIR_ENTRY_SIZE,
+                zeroPadPartialFinal = true
             )
             val directoryEntries = parseDirectoryEntries(dirBytes, majorVersion)
             if (directoryEntries.isEmpty()) {
                 throw IOException(CORRUPT_MESSAGE)
-            }
-
-            val miniFat = if (firstMiniFatSector >= 0 && numMiniFatSectors > 0) {
-                val miniFatBytes = readRegularChain(
-                    data = bytes,
-                    fat = fat,
-                    sectorSize = sectorSize,
-                    startSector = firstMiniFatSector,
-                    expectedSize = null,
-                    maxBytes = MAX_STREAM_BYTES
-                )
-                IntArray(miniFatBytes.size / 4) { idx -> readInt32LE(miniFatBytes, idx * 4) }
-            } else {
-                IntArray(0)
-            }
-
-            val rootEntry = directoryEntries.firstOrNull { it.objectType == OBJECT_TYPE_ROOT }
-            val miniStream = if (
-                rootEntry != null &&
-                rootEntry.startSector >= 0 &&
-                rootEntry.streamSize > 0L &&
-                rootEntry.streamSize <= MAX_STREAM_BYTES.toLong()
-            ) {
-                readRegularChain(
-                    data = bytes,
-                    fat = fat,
-                    sectorSize = sectorSize,
-                    startSector = rootEntry.startSector,
-                    expectedSize = rootEntry.streamSize.toInt(),
-                    maxBytes = MAX_STREAM_BYTES
-                )
-            } else {
-                ByteArray(0)
             }
 
             return Ole2Container(
@@ -205,8 +252,8 @@ class Ole2Container private constructor(
                 miniSectorSize = miniSectorSize,
                 miniStreamCutoff = miniStreamCutoff,
                 fat = fat,
-                miniFat = miniFat,
-                miniStream = miniStream,
+                firstMiniFatSector = firstMiniFatSector,
+                numMiniFatSectors = numMiniFatSectors,
                 directoryEntries = directoryEntries
             )
         }
@@ -223,9 +270,13 @@ class Ole2Container private constructor(
             for (i in 0 until HEADER_DIFAT_COUNT) {
                 if (result.size >= numFatSectors) break
                 val sid = readInt32LE(data, HEADER_DIFAT_OFFSET + i * 4)
-                if (sid == FREESECT || sid == ENDOFCHAIN) break
-                if (sid < 0 || sid >= numSectors) throw IOException(CORRUPT_MESSAGE)
+                if (sid == FREESECT || sid == ENDOFCHAIN || sid == FATSECT || sid == DIFSECT) continue
+                if (sid < 0 || sid >= numSectors) continue
                 result.add(sid)
+            }
+
+            if (numDifatSectors == 0) {
+                return result
             }
 
             val entriesPerDifatSector = (sectorSize / 4) - 1
@@ -243,12 +294,19 @@ class Ole2Container private constructor(
                 val baseOffset = sectorOffset(currentDifat, sectorSize, data.size)
                 for (j in 0 until entriesPerDifatSector) {
                     if (result.size >= numFatSectors) break
-                    val sid = readInt32LE(data, baseOffset + j * 4)
-                    if (sid == FREESECT || sid == ENDOFCHAIN) break
-                    if (sid < 0 || sid >= numSectors) throw IOException(CORRUPT_MESSAGE)
+                    val slotOffset = baseOffset + j * 4
+                    if (slotOffset + 4 > data.size) break
+                    val sid = readInt32LE(data, slotOffset)
+                    if (sid == FREESECT || sid == ENDOFCHAIN || sid == FATSECT || sid == DIFSECT) continue
+                    if (sid < 0 || sid >= numSectors) continue
                     result.add(sid)
                 }
-                currentDifat = readInt32LE(data, baseOffset + entriesPerDifatSector * 4)
+                val nextOffset = baseOffset + entriesPerDifatSector * 4
+                currentDifat = if (nextOffset + 4 <= data.size) {
+                    readInt32LE(data, nextOffset)
+                } else {
+                    ENDOFCHAIN
+                }
                 remainingDifatSectors--
             }
             return result
@@ -262,26 +320,39 @@ class Ole2Container private constructor(
                 val objectType = dirBytes[base + 66].toInt() and 0xFF
                 if (objectType == 0) continue
 
-                val nameByteLen = readUInt16LE(dirBytes, base + 64).coerceIn(0, 64)
-                val effectiveLen = (nameByteLen - 2).coerceAtLeast(0)
-                val name = if (effectiveLen > 0) {
-                    String(dirBytes, base, effectiveLen, StandardCharsets.UTF_16LE)
-                } else {
+                val rawNameByteLen = readUInt16LE(dirBytes, base + 64)
+                val name = if (rawNameByteLen > 64 && objectType != OBJECT_TYPE_STREAM && objectType != OBJECT_TYPE_ROOT) {
                     ""
+                } else {
+                    val clampedLen = rawNameByteLen.coerceIn(0, 64)
+                    val alignedLen = clampedLen - (clampedLen % 2)
+                    if (alignedLen > 0) {
+                        String(dirBytes, base, alignedLen, StandardCharsets.UTF_16LE)
+                            .trimEnd { it == '\u0000' || it.code < 0x20 }
+                            .trimStart { it == '\u0000' }
+                    } else {
+                        ""
+                    }
                 }
                 val startSector = readInt32LE(dirBytes, base + 116)
-                val rawSize = if (majorVersion == 4) {
+                // Per MS-CFB §2.6.1, v3 (512-byte sector) stream sizes MUST mask to uint32 because
+                // Excel/PowerPoint 97–2003 frequently leave non-zero garbage in the high 32 bits.
+                val rawSize = if (majorVersion >= 4) {
                     readInt64LE(dirBytes, base + 120)
                 } else {
                     readUInt32LE(dirBytes, base + 120)
                 }
-                if (rawSize < 0L) throw IOException(CORRUPT_MESSAGE)
+                val safeSize = when {
+                    objectType != OBJECT_TYPE_STREAM && objectType != OBJECT_TYPE_ROOT -> 0L
+                    rawSize < 0L -> throw IOException(CORRUPT_MESSAGE)
+                    else -> rawSize
+                }
                 entries.add(
                     DirectoryEntry(
                         name = name,
                         objectType = objectType,
                         startSector = startSector,
-                        streamSize = rawSize
+                        streamSize = safeSize
                     )
                 )
             }
@@ -294,7 +365,8 @@ class Ole2Container private constructor(
             sectorSize: Int,
             startSector: Int,
             expectedSize: Int?,
-            maxBytes: Int = MAX_STREAM_BYTES
+            maxBytes: Int = MAX_STREAM_BYTES,
+            zeroPadPartialFinal: Boolean = false
         ): ByteArray {
             if (startSector == ENDOFCHAIN || startSector == FREESECT) {
                 return ByteArray(0)
@@ -310,10 +382,16 @@ class Ole2Container private constructor(
                     throw IOException(CORRUPT_MESSAGE)
                 }
                 val offset = sectorOffset(current, sectorSize, data.size)
-                val toCopy = minOf(sectorSize, remaining)
+                val available = data.size - offset
+                val toCopy = minOf(minOf(sectorSize, available), remaining)
                 if (toCopy > 0) {
                     output.write(data, offset, toCopy)
                     remaining -= toCopy
+                }
+                if (zeroPadPartialFinal && available < sectorSize && remaining > 0) {
+                    val padLen = minOf(sectorSize - available, remaining)
+                    output.write(ByteArray(padLen))
+                    remaining -= padLen
                 }
                 if (expectedSize != null && remaining == 0) break
                 if (expectedSize == null && output.size() >= maxBytes) break
@@ -364,7 +442,7 @@ class Ole2Container private constructor(
 
         private fun sectorOffset(sectorId: Int, sectorSize: Int, totalLength: Int): Int {
             val offsetLong = (sectorId.toLong() + 1L) * sectorSize.toLong()
-            if (offsetLong < 0L || offsetLong + sectorSize.toLong() > totalLength.toLong()) {
+            if (offsetLong < 0L || offsetLong >= totalLength.toLong()) {
                 throw IOException(CORRUPT_MESSAGE)
             }
             return offsetLong.toInt()

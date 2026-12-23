@@ -83,6 +83,11 @@ object LegacyPptParser {
         }
 
         val stream = container.readStream("PowerPoint Document")
+            ?: container.listStreamNames()
+                .firstOrNull { name ->
+                    name.replace("\u0000", "").trim().equals("PowerPoint Document", ignoreCase = true)
+                }
+                ?.let { container.readStream(it) }
             ?: throw IOException(INVALID_MESSAGE)
         if (stream.size < 8) {
             throw IOException(INVALID_MESSAGE)
@@ -107,16 +112,25 @@ object LegacyPptParser {
             val recStart = frame.cursor
             val verAndInst = readUInt16LE(stream, recStart)
             val recVer = verAndInst and 0x0F
+            val recInst = verAndInst ushr 4
             val recType = readUInt16LE(stream, recStart + 2)
             val recLenLong = readUInt32LE(stream, recStart + 4)
             val dataStart = recStart + 8
             val dataEndLong = dataStart.toLong() + recLenLong
-            if (dataEndLong < dataStart.toLong() || dataEndLong > frame.end.toLong()) {
-                // Corrupt/truncated trailing record; stop descending this container safely.
-                stack.removeLast()
-                continue
+            val isContainer = recVer == 0x0F
+            val dataEnd = if (dataEndLong < dataStart.toLong() || dataEndLong > frame.end.toLong()) {
+                if (isContainer) {
+                    // Real-world PPT files saved with incremental edits can slightly overshoot
+                    // container length; clamp container bounds to parent end safely.
+                    frame.end
+                } else {
+                    // Corrupt/truncated trailing atom; stop descending this container safely.
+                    stack.removeLast()
+                    continue
+                }
+            } else {
+                dataEndLong.toInt()
             }
-            val dataEnd = dataEndLong.toInt()
             frame.cursor = dataEnd
             recordsSeen++
 
@@ -124,7 +138,6 @@ object LegacyPptParser {
                 throw IOException(ENCRYPTED_MESSAGE)
             }
 
-            val isContainer = recVer == 0x0F
             if (isContainer) {
                 if (stack.size >= MAX_DEPTH) continue
                 when (recType) {
@@ -139,7 +152,11 @@ object LegacyPptParser {
                         stack.addLast(WalkFrame(dataStart, dataEnd, FrameKind.NOTES, idx))
                     }
                     REC_SLIDE_LIST_WITH_TEXT -> {
-                        stack.addLast(WalkFrame(dataStart, dataEnd, FrameKind.SLIDE_LIST, -1))
+                        // Instance 0 holds slides; other instances (masters=1, notes=2) must not
+                        // pollute slide buckets or slideIdsByOrder.
+                        if (recInst == 0) {
+                            stack.addLast(WalkFrame(dataStart, dataEnd, FrameKind.SLIDE_LIST, -1))
+                        }
                     }
                     else -> {
                         stack.addLast(WalkFrame(dataStart, dataEnd, frame.kind, frame.ownerIndex))
@@ -176,6 +193,30 @@ object LegacyPptParser {
         val nonEmptySlideContainers = slideContainers.filter { it.isNotEmpty() }
         val nonEmptySlideList = slideListBuckets.filter { it.isNotEmpty() }
         val rawSlides: List<List<String>> = when {
+            nonEmptySlideContainers.isNotEmpty() && nonEmptySlideList.isNotEmpty() -> {
+                if (slideListBuckets.size == slideContainers.size) {
+                    slideListBuckets.indices.mapNotNull { idx ->
+                        val merged = LinkedHashSet<String>()
+                        merged.addAll(slideListBuckets[idx])
+                        merged.addAll(slideContainers[idx])
+                        merged.toList().ifEmpty { null }
+                    }
+                } else if (nonEmptySlideList.size >= nonEmptySlideContainers.size) {
+                    nonEmptySlideList.mapIndexed { idx, listTexts ->
+                        val merged = LinkedHashSet<String>()
+                        merged.addAll(listTexts)
+                        nonEmptySlideContainers.getOrNull(idx)?.let { merged.addAll(it) }
+                        merged.toList()
+                    }
+                } else {
+                    nonEmptySlideContainers.mapIndexed { idx, containerTexts ->
+                        val merged = LinkedHashSet<String>()
+                        merged.addAll(containerTexts)
+                        nonEmptySlideList.getOrNull(idx)?.let { merged.addAll(it) }
+                        merged.toList()
+                    }
+                }
+            }
             nonEmptySlideContainers.isNotEmpty() -> nonEmptySlideContainers
             nonEmptySlideList.isNotEmpty() -> nonEmptySlideList
             topLevelFallback.isNotEmpty() -> listOf(topLevelFallback)

@@ -1,13 +1,19 @@
 package com.filevista.app.engine.spreadsheet
 
 import com.filevista.app.core.io.Ole2Container
+import com.filevista.app.data.preview.BoundedInputReader
+import com.filevista.app.data.preview.CsvParser
+import com.filevista.app.data.preview.OoxmlSupport
 import com.filevista.app.data.preview.PreviewContent
+import org.xml.sax.Attributes
+import org.xml.sax.helpers.DefaultHandler
 import java.io.IOException
 import java.io.InputStream
 import java.math.BigDecimal
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 /**
  * Pure-Kotlin parser for legacy Microsoft Excel BIFF8/BIFF5 binary workbooks (`.xls`).
@@ -24,7 +30,10 @@ object LegacyXlsParser {
     private const val ENCRYPTED_MESSAGE = "This XLS file is password-protected."
     private const val INVALID_MESSAGE = "Invalid or corrupted XLS file."
 
-    private const val REC_BOF = 0x0809
+    private const val REC_BOF_BIFF8 = 0x0809
+    private const val REC_BOF_BIFF4 = 0x0409
+    private const val REC_BOF_BIFF3 = 0x0209
+    private const val REC_BOF_BIFF2 = 0x0009
     private const val REC_EOF = 0x000A
     private const val REC_FILEPASS = 0x002F
     private const val REC_CONTINUE = 0x003C
@@ -49,8 +58,11 @@ object LegacyXlsParser {
         maxColumns: Int = DEFAULT_MAX_COLUMNS,
         maxCellChars: Int = DEFAULT_MAX_CELL_CHARS
     ): PreviewContent.Xlsx {
-        val container = Ole2Container.open(input)
-        return parse(container, maxSheets, maxRows, maxColumns, maxCellChars)
+        val bounded = BoundedInputReader.read(input, Ole2Container.MAX_CONTAINER_BYTES)
+        if (bounded.truncated) {
+            throw IOException("This Office binary file exceeds the safe size limit.")
+        }
+        return parse(bounded.bytes, maxSheets, maxRows, maxColumns, maxCellChars)
     }
 
     fun parse(
@@ -60,6 +72,9 @@ object LegacyXlsParser {
         maxColumns: Int = DEFAULT_MAX_COLUMNS,
         maxCellChars: Int = DEFAULT_MAX_CELL_CHARS
     ): PreviewContent.Xlsx {
+        if (!Ole2Container.hasOle2Signature(bytes)) {
+            return parseNonOle2Fallback(bytes, maxSheets, maxRows, maxColumns, maxCellChars)
+        }
         val container = Ole2Container.open(bytes)
         return parse(container, maxSheets, maxRows, maxColumns, maxCellChars)
     }
@@ -98,7 +113,7 @@ object LegacyXlsParser {
             seenRecords++
 
             if (firstBof) {
-                if (recId != REC_BOF) {
+                if (!isBofRecord(recId)) {
                     throw IOException(INVALID_MESSAGE)
                 }
                 firstBof = false
@@ -132,38 +147,69 @@ object LegacyXlsParser {
         }
 
         val effectiveMaxSheets = maxSheets.coerceAtLeast(1)
+        val effectiveMaxRows = maxRows.coerceAtLeast(1)
+        val effectiveMaxCols = maxColumns.coerceAtLeast(1)
+        val effectiveMaxChars = maxCellChars.coerceAtLeast(1)
         val sheetsTruncated = boundSheets.size > effectiveMaxSheets
         val sheets = if (boundSheets.isNotEmpty()) {
+            val sequentialFallback by lazy {
+                scanSequentialWorksheets(
+                    stream = stream,
+                    sharedStrings = sharedStrings,
+                    maxSheets = effectiveMaxSheets,
+                    maxRows = effectiveMaxRows,
+                    maxColumns = effectiveMaxCols,
+                    maxCellChars = effectiveMaxChars
+                )
+            }
             boundSheets.take(effectiveMaxSheets).mapIndexed { index, ref ->
+                val name = ref.name.ifBlank { "Sheet ${index + 1}" }
                 val sheetStart = if (ref.position in 0 until stream.size) ref.position else -1
-                if (sheetStart >= 0 && sheetStart + 4 <= stream.size && readUInt16LE(stream, sheetStart) == REC_BOF) {
+                if (sheetStart > 0 && sheetStart + 4 <= stream.size && isBofRecord(readUInt16LE(stream, sheetStart))) {
                     parseWorksheetSubstream(
                         stream = stream,
                         startOffset = sheetStart,
-                        sheetName = ref.name.ifBlank { "Sheet ${index + 1}" },
+                        sheetName = name,
                         sharedStrings = sharedStrings,
-                        maxRows = maxRows.coerceAtLeast(1),
-                        maxColumns = maxColumns.coerceAtLeast(1),
-                        maxCellChars = maxCellChars.coerceAtLeast(1)
+                        maxRows = effectiveMaxRows,
+                        maxColumns = effectiveMaxCols,
+                        maxCellChars = effectiveMaxChars
                     )
                 } else {
-                    PreviewContent.XlsxSheet(
-                        name = ref.name.ifBlank { "Sheet ${index + 1}" },
-                        rows = emptyList(),
-                        truncated = false
-                    )
+                    sequentialFallback.getOrNull(index)?.copy(name = name)
+                        ?: PreviewContent.XlsxSheet(
+                            name = name,
+                            rows = emptyList(),
+                            truncated = false
+                        )
                 }
             }
         } else {
             // Fallback: scan sequentially for worksheet substreams if BOUNDSHEET was omitted.
-            scanSequentialWorksheets(
+            val scanned = scanSequentialWorksheets(
                 stream = stream,
                 sharedStrings = sharedStrings,
                 maxSheets = effectiveMaxSheets,
-                maxRows = maxRows.coerceAtLeast(1),
-                maxColumns = maxColumns.coerceAtLeast(1),
-                maxCellChars = maxCellChars.coerceAtLeast(1)
+                maxRows = effectiveMaxRows,
+                maxColumns = effectiveMaxCols,
+                maxCellChars = effectiveMaxChars
             )
+            if (scanned.isNotEmpty()) {
+                scanned
+            } else {
+                // Single-sheet BIFF2/3/4 fallback starting at offset 0.
+                listOf(
+                    parseWorksheetSubstream(
+                        stream = stream,
+                        startOffset = 0,
+                        sheetName = "Sheet 1",
+                        sharedStrings = sharedStrings,
+                        maxRows = effectiveMaxRows,
+                        maxColumns = effectiveMaxCols,
+                        maxCellChars = effectiveMaxChars
+                    )
+                ).filter { it.rows.isNotEmpty() }
+            }
         }
 
         if (sheets.isEmpty()) {
@@ -171,6 +217,12 @@ object LegacyXlsParser {
         }
         return PreviewContent.Xlsx(sheets = sheets, sheetsTruncated = sheetsTruncated)
     }
+
+    private fun isBofRecord(recId: Int): Boolean =
+        recId == REC_BOF_BIFF8 ||
+            recId == REC_BOF_BIFF4 ||
+            recId == REC_BOF_BIFF3 ||
+            recId == REC_BOF_BIFF2
 
     private fun scanSequentialWorksheets(
         stream: ByteArray,
@@ -188,7 +240,7 @@ object LegacyXlsParser {
             val recLen = readUInt16LE(stream, offset + 2)
             if (offset + 4 + recLen > stream.size) break
             seen++
-            if (recId == REC_BOF && recLen >= 4) {
+            if (isBofRecord(recId) && recLen >= 4) {
                 val substreamType = readUInt16LE(stream, offset + 6)
                 if (substreamType == 0x0010) {
                     result.add(
@@ -253,7 +305,7 @@ object LegacyXlsParser {
             seen++
 
             if (!inside) {
-                if (recId == REC_BOF) inside = true
+                if (isBofRecord(recId)) inside = true
                 offset = dataEnd
                 continue
             }
@@ -577,4 +629,383 @@ object LegacyXlsParser {
 
     private fun readDoubleLE(bytes: ByteArray, offset: Int): Double =
         ByteBuffer.wrap(bytes, offset, 8).order(ByteOrder.LITTLE_ENDIAN).double
+
+    private fun parseNonOle2Fallback(
+        bytes: ByteArray,
+        maxSheets: Int,
+        maxRows: Int,
+        maxColumns: Int,
+        maxCellChars: Int
+    ): PreviewContent.Xlsx {
+        if (bytes.isEmpty()) {
+            throw IOException("This file is empty.")
+        }
+        val effectiveMaxSheets = maxSheets.coerceAtLeast(1)
+        val effectiveMaxRows = maxRows.coerceAtLeast(1)
+        val effectiveMaxCols = maxColumns.coerceAtLeast(1)
+        val effectiveMaxChars = maxCellChars.coerceAtLeast(1)
+
+        val probeLen = minOf(bytes.size, 8_192)
+        val probe = String(bytes, 0, probeLen, StandardCharsets.UTF_8)
+            .removePrefix("\uFEFF")
+            .trimStart()
+        val probeLower = probe.lowercase(Locale.ROOT)
+
+        val isSpreadsheetMl = (probeLower.startsWith("<?xml") || probeLower.startsWith("<workbook")) &&
+            (probeLower.contains("<workbook") || probeLower.contains("urn:schemas-microsoft-com:office:spreadsheet") || probeLower.contains("<worksheet"))
+        if (isSpreadsheetMl) {
+            return parseSpreadsheetMlXml(bytes, effectiveMaxSheets, effectiveMaxRows, effectiveMaxCols, effectiveMaxChars)
+        }
+
+        val isHtmlTable = probeLower.startsWith("<!doctype html") ||
+            probeLower.startsWith("<html") ||
+            probeLower.startsWith("<table") ||
+            (probeLower.contains("<table") && probeLower.contains("<tr"))
+        if (isHtmlTable) {
+            val source = String(bytes, StandardCharsets.UTF_8).removePrefix("\uFEFF")
+            return parseHtmlTableXls(source, effectiveMaxRows, effectiveMaxCols, effectiveMaxChars)
+        }
+
+        if (isProbablyDelimitedText(bytes)) {
+            val source = String(bytes, StandardCharsets.UTF_8).removePrefix("\uFEFF")
+            val parsed = parseDelimitedText(source, effectiveMaxRows, effectiveMaxCols, effectiveMaxChars)
+            if (parsed.rows.isNotEmpty()) {
+                return PreviewContent.Xlsx(
+                    sheets = listOf(
+                        PreviewContent.XlsxSheet(
+                            name = "Sheet 1",
+                            rows = parsed.rows,
+                            truncated = parsed.truncated
+                        )
+                    ),
+                    sheetsTruncated = false
+                )
+            }
+        }
+
+        throw IOException("Invalid or corrupted Office binary file.")
+    }
+
+    private fun parseSpreadsheetMlXml(
+        bytes: ByteArray,
+        maxSheets: Int,
+        maxRows: Int,
+        maxColumns: Int,
+        maxCellChars: Int
+    ): PreviewContent.Xlsx {
+        val sheets = mutableListOf<PreviewContent.XlsxSheet>()
+        var sheetsTruncated = false
+
+        var currentSheetName: String? = null
+        var currentRows = mutableListOf<List<String>>()
+        var currentSheetTruncated = false
+        var currentRow = mutableListOf<String>()
+        var currentRowTruncated = false
+        var inCell = false
+        var inData = false
+        val cellText = StringBuilder()
+
+        fun localNameOf(localName: String?, qName: String?): String =
+            localName?.takeIf { it.isNotEmpty() } ?: qName?.substringAfter(':') ?: ""
+
+        fun getAttr(attributes: Attributes, target: String): String? {
+            for (i in 0 until attributes.length) {
+                val attrLocal = attributes.getLocalName(i)
+                val attrQ = attributes.getQName(i)
+                if (attrLocal.equals(target, ignoreCase = true) ||
+                    attrQ.substringAfter(':').equals(target, ignoreCase = true)
+                ) {
+                    return attributes.getValue(i)
+                }
+            }
+            return null
+        }
+
+        OoxmlSupport.parseXml(bytes, object : DefaultHandler() {
+            override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes) {
+                when (localNameOf(localName, qName)) {
+                    "Worksheet" -> {
+                        if (sheets.size >= maxSheets) {
+                            sheetsTruncated = true
+                            currentSheetName = null
+                        } else {
+                            currentSheetName = getAttr(attributes, "Name")?.ifBlank { null }
+                                ?: "Sheet ${sheets.size + 1}"
+                            currentRows = mutableListOf()
+                            currentSheetTruncated = false
+                        }
+                    }
+                    "Row" -> if (currentSheetName != null) {
+                        if (currentRows.size >= maxRows) {
+                            currentSheetTruncated = true
+                            currentRowTruncated = true
+                        } else {
+                            val idxAttr = getAttr(attributes, "Index")?.toIntOrNull()
+                            if (idxAttr != null && idxAttr > currentRows.size + 1) {
+                                val target = (idxAttr - 1).coerceAtMost(maxRows)
+                                while (currentRows.size < target) {
+                                    currentRows.add(emptyList())
+                                }
+                                if (idxAttr - 1 > maxRows) {
+                                    currentSheetTruncated = true
+                                }
+                            }
+                            currentRow = mutableListOf()
+                            currentRowTruncated = false
+                        }
+                    }
+                    "Cell" -> if (currentSheetName != null && !currentRowTruncated) {
+                        val idxAttr = getAttr(attributes, "Index")?.toIntOrNull()
+                        if (idxAttr != null && idxAttr > currentRow.size + 1) {
+                            val target = (idxAttr - 1).coerceAtMost(maxColumns)
+                            while (currentRow.size < target) {
+                                currentRow.add("")
+                            }
+                            if (idxAttr - 1 > maxColumns) {
+                                currentSheetTruncated = true
+                            }
+                        }
+                        inCell = true
+                        cellText.setLength(0)
+                    }
+                    "Data" -> if (inCell) {
+                        inData = true
+                        cellText.setLength(0)
+                    }
+                }
+            }
+
+            override fun characters(ch: CharArray, start: Int, length: Int) {
+                if (!inData || cellText.length >= maxCellChars) return
+                val allowed = minOf(length, maxCellChars - cellText.length)
+                cellText.append(ch, start, allowed)
+            }
+
+            override fun endElement(uri: String?, localName: String?, qName: String?) {
+                when (localNameOf(localName, qName)) {
+                    "Data" -> inData = false
+                    "Cell" -> if (inCell) {
+                        if (currentRow.size < maxColumns) {
+                            currentRow.add(cellText.toString().trim())
+                        } else {
+                            currentSheetTruncated = true
+                        }
+                        inCell = false
+                        inData = false
+                        cellText.setLength(0)
+                    }
+                    "Row" -> if (currentSheetName != null && !currentRowTruncated && currentRows.size < maxRows) {
+                        currentRows.add(currentRow.toList())
+                    }
+                    "Worksheet" -> {
+                        val name = currentSheetName
+                        if (name != null) {
+                            sheets.add(
+                                PreviewContent.XlsxSheet(
+                                    name = name,
+                                    rows = currentRows.toList(),
+                                    truncated = currentSheetTruncated
+                                )
+                            )
+                            currentSheetName = null
+                        }
+                    }
+                }
+            }
+        })
+
+        if (sheets.isEmpty()) {
+            throw IOException("This XLS workbook contains no sheets.")
+        }
+        return PreviewContent.Xlsx(sheets = sheets, sheetsTruncated = sheetsTruncated)
+    }
+
+    private fun parseHtmlTableXls(
+        source: String,
+        maxRows: Int,
+        maxColumns: Int,
+        maxCellChars: Int
+    ): PreviewContent.Xlsx {
+        val rows = mutableListOf<List<String>>()
+        var truncated = false
+        val lower = source.lowercase(Locale.ROOT)
+        var pos = 0
+        while (pos < lower.length) {
+            val trStart = findTagOpen(lower, "tr", pos)
+            if (trStart < 0) break
+            val trContentStart = source.indexOf('>', trStart)
+            if (trContentStart < 0) break
+            val trEnd = findTagClose(lower, "tr", trContentStart + 1)
+            val trBodyEnd = if (trEnd >= 0) trEnd else source.length
+            val nextTrStart = findTagOpen(lower, "tr", trContentStart + 1)
+            val effectiveEnd = if (nextTrStart in (trContentStart + 1) until trBodyEnd) nextTrStart else trBodyEnd
+
+            if (rows.size >= maxRows) {
+                truncated = true
+                break
+            }
+
+            val cells = mutableListOf<String>()
+            var cPos = trContentStart + 1
+            while (cPos < effectiveEnd) {
+                val tdStart = findTagOpen(lower, "td", cPos)
+                val thStart = findTagOpen(lower, "th", cPos)
+                val cellTagStart = when {
+                    tdStart in 0 until effectiveEnd && thStart in 0 until effectiveEnd -> minOf(tdStart, thStart)
+                    tdStart in 0 until effectiveEnd -> tdStart
+                    thStart in 0 until effectiveEnd -> thStart
+                    else -> break
+                }
+                val isTh = cellTagStart == thStart
+                val tagName = if (isTh) "th" else "td"
+                val cellContentStart = source.indexOf('>', cellTagStart)
+                if (cellContentStart < 0 || cellContentStart >= effectiveEnd) break
+                val closeTag = findTagClose(lower, tagName, cellContentStart + 1)
+                val cellBodyEnd = if (closeTag in (cellContentStart + 1)..effectiveEnd) closeTag else effectiveEnd
+                if (cells.size < maxColumns) {
+                    val rawCell = source.substring(cellContentStart + 1, cellBodyEnd)
+                    val cleaned = stripHtmlTagsAndDecode(rawCell, maxCellChars)
+                    cells.add(cleaned)
+                } else {
+                    truncated = true
+                }
+                cPos = if (closeTag >= 0 && closeTag < effectiveEnd) {
+                    val afterClose = source.indexOf('>', closeTag)
+                    if (afterClose >= 0) afterClose + 1 else cellBodyEnd + 1
+                } else {
+                    cellBodyEnd
+                }
+            }
+            if (cells.isNotEmpty()) {
+                rows.add(cells)
+            }
+            pos = if (trEnd >= 0 && trEnd == effectiveEnd) {
+                val afterTrClose = source.indexOf('>', trEnd)
+                if (afterTrClose >= 0) afterTrClose + 1 else effectiveEnd + 1
+            } else {
+                effectiveEnd
+            }
+        }
+
+        if (rows.isEmpty()) {
+            throw IOException("This XLS workbook contains no readable table rows.")
+        }
+        return PreviewContent.Xlsx(
+            sheets = listOf(
+                PreviewContent.XlsxSheet(
+                    name = "Sheet 1",
+                    rows = rows,
+                    truncated = truncated
+                )
+            ),
+            sheetsTruncated = false
+        )
+    }
+
+    private fun findTagOpen(lower: String, tagName: String, from: Int): Int {
+        var idx = from
+        val needle = "<$tagName"
+        while (idx < lower.length) {
+            val found = lower.indexOf(needle, idx)
+            if (found < 0) return -1
+            val after = found + needle.length
+            if (after >= lower.length) return found
+            val ch = lower[after]
+            if (ch == '>' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '/') {
+                return found
+            }
+            idx = after
+        }
+        return -1
+    }
+
+    private fun findTagClose(lower: String, tagName: String, from: Int): Int {
+        var idx = from
+        val needle = "</$tagName"
+        while (idx < lower.length) {
+            val found = lower.indexOf(needle, idx)
+            if (found < 0) return -1
+            val after = found + needle.length
+            if (after >= lower.length) return found
+            val ch = lower[after]
+            if (ch == '>' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+                return found
+            }
+            idx = after
+        }
+        return -1
+    }
+
+    private fun stripHtmlTagsAndDecode(raw: String, maxChars: Int): String {
+        val sb = StringBuilder(minOf(raw.length, maxChars))
+        var inTag = false
+        var i = 0
+        while (i < raw.length && sb.length < maxChars) {
+            val ch = raw[i]
+            if (inTag) {
+                if (ch == '>') inTag = false
+            } else if (ch == '<') {
+                inTag = true
+            } else {
+                sb.append(ch)
+            }
+            i++
+        }
+        return sb.toString()
+            .replace("&nbsp;", " ", ignoreCase = true)
+            .replace("&amp;", "&", ignoreCase = true)
+            .replace("&lt;", "<", ignoreCase = true)
+            .replace("&gt;", ">", ignoreCase = true)
+            .replace("&quot;", "\"", ignoreCase = true)
+            .replace("&#39;", "'")
+            .replace("&apos;", "'", ignoreCase = true)
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .let { if (it.length > maxChars) it.substring(0, maxChars) else it }
+    }
+
+    private fun isProbablyDelimitedText(bytes: ByteArray): Boolean {
+        val sampleLen = minOf(bytes.size, 4_096)
+        if (sampleLen == 0) return false
+        var controlCount = 0
+        var hasDelimiter = false
+        for (i in 0 until sampleLen) {
+            val b = bytes[i].toInt() and 0xFF
+            if (b == 0) return false
+            if (b < 0x09 || (b in 0x0E..0x1F)) controlCount++
+            if (b == ','.code || b == '\t'.code || b == ';'.code) hasDelimiter = true
+        }
+        return hasDelimiter && controlCount * 20 < sampleLen
+    }
+
+    private fun parseDelimitedText(
+        source: String,
+        maxRows: Int,
+        maxColumns: Int,
+        maxCellChars: Int
+    ): CsvParser.Result {
+        val firstLine = source.lineSequence().firstOrNull().orEmpty()
+        val tabs = firstLine.count { it == '\t' }
+        val commas = firstLine.count { it == ',' }
+        if (tabs > commas && tabs > 0) {
+            val rows = mutableListOf<List<String>>()
+            var truncated = false
+            for (line in source.lineSequence()) {
+                if (rows.size >= maxRows) {
+                    truncated = true
+                    break
+                }
+                if (line.isEmpty() && rows.isNotEmpty()) continue
+                val parts = line.split('\t')
+                if (parts.size > maxColumns) truncated = true
+                rows.add(
+                    parts.take(maxColumns).map { cell ->
+                        if (cell.length > maxCellChars) cell.substring(0, maxCellChars) else cell
+                    }
+                )
+            }
+            return CsvParser.Result(rows = rows, truncated = truncated)
+        }
+        return CsvParser.parse(source, maxRows, maxColumns, maxCellChars)
+    }
 }
