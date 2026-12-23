@@ -9,7 +9,8 @@ sealed interface PreviewContent {
         val language: String?,
         val truncated: Boolean = false,
         val warning: String? = null,
-        val isHtml: Boolean = false
+        val isHtml: Boolean = false,
+        val rawHtmlSource: String? = null
     ) : PreviewContent
 
     data class Csv(

@@ -149,6 +149,7 @@ $sanitizedSvg
             blockNetworkLoads = true
             blockNetworkImage = true
             domStorageEnabled = false
+            @Suppress("DEPRECATION") // Kept disabled as defense-in-depth for offline sandbox.
             databaseEnabled = false
             builtInZoomControls = true
             displayZoomControls = false

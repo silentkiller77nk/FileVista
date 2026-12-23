@@ -335,7 +335,8 @@ class FilePreviewRepository(
             language = null,
             truncated = bounded.truncated,
             warning = "HTML is shown as static text. Scripts and remote content are not run.",
-            isHtml = true
+            isHtml = true,
+            rawHtmlSource = source
         )
     }
 

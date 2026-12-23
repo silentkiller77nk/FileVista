@@ -158,7 +158,7 @@ class TiledImageSession(
         try {
             val pfd = contentResolver.openFileDescriptor(uri, "r")
             if (pfd != null) {
-                val created = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val created: BitmapRegionDecoder? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     BitmapRegionDecoder.newInstance(pfd)
                 } else {
                     @Suppress("DEPRECATION")

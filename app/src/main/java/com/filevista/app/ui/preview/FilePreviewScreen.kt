@@ -66,6 +66,8 @@ import com.filevista.app.ui.viewer.StudioTopBar
 import com.filevista.app.ui.viewer.ViewerErrorState
 import com.filevista.app.ui.viewer.code.CodeStudioUi
 import com.filevista.app.ui.viewer.image.ImageReviewerUi
+import com.filevista.app.ui.viewer.markup.HtmlStudioUi
+import com.filevista.app.ui.viewer.markup.XmlStudioUi
 
 @Composable
 fun FilePreviewScreen(
@@ -217,16 +219,26 @@ fun FilePreviewScreen(
                     ) {
                         when (val content = preview.content) {
                             is PreviewContent.Text -> {
-                                val useCodeStudio =
-                                    file.fileType.studioCategory == FormatCategory.CODE ||
-                                        content.language.equals("XML", ignoreCase = true)
-                                if (useCodeStudio) {
-                                    CodeStudioUi(
-                                        content = content,
-                                        formattedSize = file.formattedSize
-                                    )
-                                } else {
-                                    TextFilePreview(content)
+                                when {
+                                    content.isHtml -> {
+                                        HtmlStudioUi(
+                                            content = content,
+                                            formattedSize = file.formattedSize
+                                        )
+                                    }
+                                    content.language.equals("XML", ignoreCase = true) -> {
+                                        XmlStudioUi(
+                                            content = content,
+                                            formattedSize = file.formattedSize
+                                        )
+                                    }
+                                    file.fileType.studioCategory == FormatCategory.CODE -> {
+                                        CodeStudioUi(
+                                            content = content,
+                                            formattedSize = file.formattedSize
+                                        )
+                                    }
+                                    else -> TextFilePreview(content)
                                 }
                             }
                             is PreviewContent.Csv -> CsvTablePreview(content)

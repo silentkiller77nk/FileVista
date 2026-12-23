@@ -147,7 +147,7 @@ fun ImageReviewerUi(
         StudioBackdropCanvas(backdrop = backdrop, modifier = Modifier.fillMaxSize())
 
         when {
-            isVectorSvg && sanitizedSvgHtml != null -> {
+            sanitizedSvgHtml != null -> {
                 SandboxedSvgView(
                     sanitizedHtml = sanitizedSvgHtml,
                     rotationDegrees = rotationDegrees,
