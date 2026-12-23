@@ -36,8 +36,8 @@
     <string name="cat_sheets">Sheets</string>
 
     <!-- Privacy & Status -->
-    <string name="offline_badge">100% Offline</string>
-    <string name="local_first_desc">Your files never leave this device. No tracking, no cloud, no ads.</string>
+    <string name="offline_badge">100% Offline · 6 Studios</string>
+    <string name="local_first_desc">38 offline file formats across 6 studios. Zero cloud, zero tracking, zero ads.</string>
 
     <!-- Common Actions & Dialogs -->
     <string name="action_back">Back</string>
@@ -104,12 +104,12 @@
     <string name="profile_stat_recents">Recent Files</string>
     <string name="profile_stat_favorites">Favorites</string>
     <string name="profile_offline_title">100% Offline &amp; Private</string>
-    <string name="profile_offline_desc">FileVista uses Android\'s Storage Access Framework (SAF). Only lightweight file references and metadata are saved locally—no cloud, no tracking, and no Internet permission.</string>
+    <string name="profile_offline_desc">Zero network permissions · Zero tracking · Local SAF &amp; sandboxes. All documents, spreadsheets, slides, images, markup, and code are processed entirely on your device.</string>
     <string name="profile_theme_title">Appearance</string>
-    <string name="profile_theme_desc">Choose how FileVista adapts to light or dark mode.</string>
+    <string name="profile_theme_desc">Choose between System, Daylight, or Obsidian Dark themes.</string>
     <string name="profile_theme_system">System</string>
     <string name="profile_theme_light">Light</string>
-    <string name="profile_theme_dark">Dark</string>
+    <string name="profile_theme_dark">Obsidian Dark</string>
     <string name="profile_history_title">Library Management</string>
     <string name="profile_history_desc">Clearing history or favorites only removes saved references inside FileVista. Your original files on the device are never deleted.</string>
     <string name="profile_clear_recents">Clear recent files</string>

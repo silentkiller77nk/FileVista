@@ -28,6 +28,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +38,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +62,7 @@ import com.filevista.app.data.model.FileSortOrder
 import com.filevista.app.data.model.FileType
 import com.filevista.app.ui.TestTags
 import com.filevista.app.ui.components.FileCard
+import com.filevista.app.ui.theme.FileVistaTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,50 +97,59 @@ fun FileBrowserScreen(
         FileBrowserQuery.apply(files, category, search, sortOrder)
     }
 
+    val extendedColors = FileVistaTheme.colors
     Scaffold(
         modifier = modifier
             .fillMaxSize()
             .testTag(TestTags.FILES_SCREEN),
+        containerColor = extendedColors.canvasBackdrop,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = stringResource(R.string.files_title),
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (files.size == 1) {
-                                stringResource(R.string.files_saved_count_one, files.size)
-                            } else {
-                                stringResource(R.string.files_saved_count_other, files.size)
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                actions = {
-                    if (files.isNotEmpty()) {
-                        IconButton(
-                            onClick = { showClearConfirm = true },
-                            modifier = Modifier.testTag(TestTags.FILES_CLEAR_BUTTON)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DeleteOutline,
-                                contentDescription = stringResource(R.string.cd_clear_recents)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = extendedColors.chromeSurface,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    title = {
+                        Column {
+                            Text(
+                                text = stringResource(R.string.files_title),
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (files.size == 1) {
+                                    stringResource(R.string.files_saved_count_one, files.size)
+                                } else {
+                                    stringResource(R.string.files_saved_count_other, files.size)
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    },
+                    actions = {
+                        if (files.isNotEmpty()) {
+                            IconButton(
+                                onClick = { showClearConfirm = true },
+                                modifier = Modifier.testTag(TestTags.FILES_CLEAR_BUTTON)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = stringResource(R.string.cd_clear_recents)
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = onSelectFiles,
+                            modifier = Modifier.testTag(TestTags.FILES_ADD_BUTTON)
+                        ) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null)
+                            Text(" ${stringResource(R.string.files_add)}")
+                        }
                     }
-                    TextButton(
-                        onClick = onSelectFiles,
-                        modifier = Modifier.testTag(TestTags.FILES_ADD_BUTTON)
-                    ) {
-                        Icon(Icons.Default.FolderOpen, contentDescription = null)
-                        Text(" ${stringResource(R.string.files_add)}")
-                    }
-                }
-            )
+                )
+                HorizontalDivider(thickness = 1.dp, color = extendedColors.borderHairline)
+            }
         }
     ) { padding ->
         Column(

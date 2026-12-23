@@ -31,6 +31,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +66,7 @@ import com.filevista.app.ui.TestTags
 import com.filevista.app.ui.components.CategoryCard
 import com.filevista.app.ui.components.FileCard
 import com.filevista.app.ui.components.HeroSection
+import com.filevista.app.ui.theme.FileVistaTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,46 +110,51 @@ fun HomeScreen(
         }
     }
 
+    val extendedColors = FileVistaTheme.colors
     Scaffold(
         modifier = modifier
             .fillMaxSize()
             .testTag(TestTags.HOME_SCREEN),
+        containerColor = extendedColors.canvasBackdrop,
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.Bold
+            Column(modifier = Modifier.fillMaxWidth()) {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.Bold
+                            )
                         )
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                ),
-                actions = {
-                    IconButton(
-                        onClick = {
-                            if (searchActive) {
-                                searchActive = false
-                                searchQuery = ""
-                            } else {
-                                searchActive = true
-                            }
-                        },
-                        modifier = Modifier.testTag(TestTags.HOME_SEARCH_BUTTON)
-                    ) {
-                        Icon(
-                            imageVector = if (searchActive) Icons.Default.Close else Icons.Default.Search,
-                            contentDescription = stringResource(
-                                if (searchActive) R.string.cd_clear_search else R.string.cd_search_files
-                            ),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = extendedColors.chromeSurface,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    actions = {
+                        IconButton(
+                            onClick = {
+                                if (searchActive) {
+                                    searchActive = false
+                                    searchQuery = ""
+                                } else {
+                                    searchActive = true
+                                }
+                            },
+                            modifier = Modifier.testTag(TestTags.HOME_SEARCH_BUTTON)
+                        ) {
+                            Icon(
+                                imageVector = if (searchActive) Icons.Default.Close else Icons.Default.Search,
+                                contentDescription = stringResource(
+                                    if (searchActive) R.string.cd_clear_search else R.string.cd_search_files
+                                ),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                }
-            )
+                )
+                HorizontalDivider(thickness = 1.dp, color = extendedColors.borderHairline)
+            }
         }
     ) { paddingValues ->
         LazyColumn(

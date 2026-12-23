@@ -32,6 +32,12 @@ import androidx.compose.ui.unit.dp
 import com.filevista.app.R
 import com.filevista.app.data.model.FileCategory
 import com.filevista.app.ui.TestTags
+import com.filevista.app.ui.theme.FileVistaTheme
+import com.filevista.app.ui.theme.StudioCodeColor
+import com.filevista.app.ui.theme.StudioDocumentColor
+import com.filevista.app.ui.theme.StudioImageColor
+import com.filevista.app.ui.theme.StudioMarkupColor
+import com.filevista.app.ui.theme.StudioSpreadsheetColor
 
 @Composable
 fun CategoryCard(
@@ -50,23 +56,32 @@ fun CategoryCard(
         FileCategory.SHEETS -> stringResource(id = R.string.cat_sheets)
     }
 
+    val extendedColors = FileVistaTheme.colors
+    val categoryAccent = when (category) {
+        FileCategory.ALL -> extendedColors.primaryAccent
+        FileCategory.DOCUMENTS -> StudioDocumentColor
+        FileCategory.SHEETS -> StudioSpreadsheetColor
+        FileCategory.IMAGES -> StudioImageColor
+        FileCategory.NOTES -> StudioMarkupColor
+        FileCategory.CODE -> StudioCodeColor
+    }
     val cardColor by animateColorAsState(
         targetValue = if (selected) {
-            MaterialTheme.colorScheme.primary
+            categoryAccent
         } else {
-            MaterialTheme.colorScheme.surface
+            extendedColors.paperSurface
         },
         label = "categoryCardColor"
     )
     val textColor = if (selected) {
-        MaterialTheme.colorScheme.primary
+        categoryAccent
     } else {
         MaterialTheme.colorScheme.onSurface
     }
     val iconTint = if (selected) {
         MaterialTheme.colorScheme.onPrimary
     } else {
-        MaterialTheme.colorScheme.primary
+        categoryAccent
     }
 
     Column(
@@ -88,9 +103,9 @@ fun CategoryCard(
                 .border(
                     width = 1.dp,
                     color = if (selected) {
-                        MaterialTheme.colorScheme.primary
+                        categoryAccent
                     } else {
-                        MaterialTheme.colorScheme.outline
+                        extendedColors.borderHairline
                     },
                     shape = RoundedCornerShape(16.dp)
                 ),

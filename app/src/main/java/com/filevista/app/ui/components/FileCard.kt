@@ -1,5 +1,6 @@
 package com.filevista.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -24,8 +25,6 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.TableView
 import androidx.compose.material.icons.filled.Web
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -48,6 +46,8 @@ import com.filevista.app.data.editor.TextEditorValidation
 import com.filevista.app.data.model.FileItem
 import com.filevista.app.data.model.FileType
 import com.filevista.app.ui.TestTags
+import com.filevista.app.ui.theme.FileVistaTheme
+import com.filevista.app.ui.theme.badgeColor
 
 /** Edit action and Editable badge share the single-source-of-truth 2 MB bound. */
 internal const val MAX_EDITABLE_FILE_BYTES = TextEditorValidation.MAX_EDITABLE_BYTES.toLong()
@@ -69,19 +69,20 @@ fun FileCard(
     } else {
         file.formattedDate
     }
-    val badgeBg = Color(file.fileType.badgeColor)
-    val badgeIconTint = if (badgeBg.luminance() > 0.45f) Color(0xFF111827) else Color.White
+    val extendedColors = FileVistaTheme.colors
+    val studioAccent = file.fileType.studioCategory.badgeColor()
+    val badgeBg = studioAccent.copy(alpha = 0.14f)
+    val badgeIconTint = studioAccent
 
-    ElevatedCard(
+    Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag(TestTags.fileCard(file.name))
             .clickable(role = Role.Button, onClick = onClick),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.5.dp)
+        color = extendedColors.paperSurface,
+        border = BorderStroke(1.dp, extendedColors.borderHairline),
+        shadowElevation = 1.dp
     ) {
         Row(
             modifier = Modifier
@@ -117,24 +118,42 @@ fun FileCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = "$extension · ${file.formattedSize} · $dateText",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(5.dp),
+                        color = badgeBg
+                    ) {
+                        Text(
+                            text = extension,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = studioAccent,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "${file.formattedSize} · $dateText",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 if (file.fileType.canEdit && file.sizeBytes <= MAX_EDITABLE_FILE_BYTES && showEditBadge) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        color = extendedColors.primaryAccent.copy(alpha = 0.12f)
                     ) {
                         Text(
                             text = stringResource(R.string.badge_editable),
                             style = MaterialTheme.typography.labelSmall.copy(
-                                color = MaterialTheme.colorScheme.primary,
+                                color = extendedColors.primaryAccent,
                                 fontWeight = FontWeight.SemiBold
                             ),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
