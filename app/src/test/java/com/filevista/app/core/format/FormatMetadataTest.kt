@@ -27,7 +27,7 @@ class FormatMetadataTest {
         val actualPremium = FileType.entries.filter { it.accessTier == AccessTier.PREMIUM }.toSet()
 
         assertEquals(expectedFree, actualFree)
-        assertEquals(21, actualPremium.size)
+        assertEquals(25, actualPremium.size)
         assertEquals(
             FileType.entries.size,
             actualFree.size + actualPremium.size
@@ -78,8 +78,35 @@ class FormatMetadataTest {
     }
 
     @Test
+    fun odsXlsOdpAndPptResolveToSpreadsheetAndPresentationPremium() {
+        val spreadsheetCases = listOf(
+            "budget.ods" to FileType.ODS,
+            "ledger.xls" to FileType.XLS,
+            "REPORT.XLS" to FileType.XLS
+        )
+        spreadsheetCases.forEach { (fileName, expectedType) ->
+            val resolved = FileType.fromFileName(fileName)
+            assertEquals("Expected $expectedType for $fileName", expectedType, resolved)
+            assertEquals(FormatCategory.SPREADSHEET, resolved.studioCategory)
+            assertEquals(AccessTier.PREMIUM, resolved.accessTier)
+        }
+
+        val presentationCases = listOf(
+            "deck.odp" to FileType.ODP,
+            "slides.ppt" to FileType.PPT,
+            "TALK.PPT" to FileType.PPT
+        )
+        presentationCases.forEach { (fileName, expectedType) ->
+            val resolved = FileType.fromFileName(fileName)
+            assertEquals("Expected $expectedType for $fileName", expectedType, resolved)
+            assertEquals(FormatCategory.PRESENTATION, resolved.studioCategory)
+            assertEquals(AccessTier.PREMIUM, resolved.accessTier)
+        }
+    }
+
+    @Test
     fun unimplementedFutureFormatsRemainUnknown() {
-        val futureExtensions = listOf("ods", "odp", "xls", "ppt")
+        val futureExtensions = listOf("zip", "7z", "exe", "apk", "mp3", "bin")
         futureExtensions.forEach { ext ->
             assertEquals(
                 "Extension .$ext must still resolve to FileType.UNKNOWN",

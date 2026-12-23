@@ -47,12 +47,22 @@ class FilePreviewRouterTest {
     }
 
     @Test
+    fun routesOdsXlsOdpAndPptExtensionsAndMimeTypes() {
+        assertEquals(PreviewKind.ODS, FilePreviewRouter.route("sheet.ods"))
+        assertEquals(PreviewKind.ODS, FilePreviewRouter.route("sheet", "application/vnd.oasis.opendocument.spreadsheet"))
+        assertEquals(PreviewKind.XLS, FilePreviewRouter.route("legacy.xls"))
+        assertEquals(PreviewKind.XLS, FilePreviewRouter.route("legacy", "application/vnd.ms-excel"))
+        assertEquals(PreviewKind.ODP, FilePreviewRouter.route("deck.odp"))
+        assertEquals(PreviewKind.ODP, FilePreviewRouter.route("deck", "application/vnd.oasis.opendocument.presentation"))
+        assertEquals(PreviewKind.PPT, FilePreviewRouter.route("slides.ppt"))
+        assertEquals(PreviewKind.PPT, FilePreviewRouter.route("slides", "application/vnd.ms-powerpoint"))
+    }
+
+    @Test
     fun treatsUnknownAndNonPreviewableTypesAsUnsupported() {
         assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("archive.zip"))
-        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("legacy.xls"))
-        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("legacy.ppt"))
-        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("sheet.ods"))
-        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("deck.odp"))
+        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("archive.7z"))
+        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("installer.exe"))
         assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("binary.bin"))
         assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("no-extension"))
     }

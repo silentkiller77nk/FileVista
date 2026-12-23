@@ -53,36 +53,49 @@ class TypeRegistryConsistencyTest {
     @Test
     fun legacyUnsupportedOfficeFormatsAreExcludedFromRegistryAndPicker() {
         val names = FileType.entries.map { it.name }.toSet()
-        assertFalse("XLS" in names)
-        assertFalse("PPT" in names)
         assertTrue("ODT" in names)
         assertTrue("RTF" in names)
         assertTrue("DOC" in names)
+        assertTrue("ODS" in names)
+        assertTrue("XLS" in names)
+        assertTrue("ODP" in names)
+        assertTrue("PPT" in names)
 
         val supportedExts = FileType.supportedExtensions()
-        assertFalse("xls" in supportedExts)
-        assertFalse("ppt" in supportedExts)
         assertFalse("zip" in supportedExts)
+        assertFalse("rar" in supportedExts)
+        assertFalse("7z" in supportedExts)
+        assertFalse("exe" in supportedExts)
         assertTrue("odt" in supportedExts)
         assertTrue("rtf" in supportedExts)
         assertTrue("doc" in supportedExts)
+        assertTrue("ods" in supportedExts)
+        assertTrue("xls" in supportedExts)
+        assertTrue("odp" in supportedExts)
+        assertTrue("ppt" in supportedExts)
 
         val supportedMimes = FileType.supportedMimeTypes().toSet()
         assertTrue("application/vnd.oasis.opendocument.text" in supportedMimes)
         assertTrue("application/rtf" in supportedMimes)
         assertTrue("text/rtf" in supportedMimes)
         assertTrue("application/msword" in supportedMimes)
-        assertFalse("application/vnd.ms-excel" in supportedMimes)
-        assertFalse("application/vnd.ms-powerpoint" in supportedMimes)
+        assertTrue("application/vnd.oasis.opendocument.spreadsheet" in supportedMimes)
+        assertTrue("application/vnd.ms-excel" in supportedMimes)
+        assertTrue("application/vnd.oasis.opendocument.presentation" in supportedMimes)
+        assertTrue("application/vnd.ms-powerpoint" in supportedMimes)
         assertFalse("video/mp2t" in supportedMimes)
         assertTrue(supportedMimes.none { it.startsWith("video/") || it.startsWith("audio/") })
 
-        listOf(FileType.ODT, FileType.RTF, FileType.DOC).forEach { docType ->
+        listOf(FileType.ODT, FileType.RTF, FileType.DOC, FileType.ODP, FileType.PPT).forEach { docType ->
             assertEquals(FileCategory.DOCUMENTS, docType.category)
             assertFalse(docType.canEdit)
         }
+        listOf(FileType.ODS, FileType.XLS).forEach { sheetType ->
+            assertEquals(FileCategory.SHEETS, sheetType.category)
+            assertFalse(sheetType.canEdit)
+        }
 
-        listOf("sheet.xls", "deck.ppt", "archive.zip").forEach { name ->
+        listOf("archive.zip", "bundle.rar", "pack.7z", "setup.exe").forEach { name ->
             assertEquals(FileType.UNKNOWN, FileType.fromFileName(name))
             assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route(name))
             assertEquals(EditorSaveValidation.UNSUPPORTED_TYPE, TextEditorValidation.validate(name, "x"))
@@ -100,7 +113,9 @@ class TypeRegistryConsistencyTest {
         assertEquals(expectedEditable, FileType.editableExtensions())
 
         val expectedReadOnly = setOf(
-            "pdf", "docx", "odt", "rtf", "doc", "xlsx", "pptx",
+            "pdf", "docx", "odt", "rtf", "doc",
+            "xlsx", "ods", "xls",
+            "pptx", "odp", "ppt",
             "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"
         )
         expectedReadOnly.forEach { ext ->

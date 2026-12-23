@@ -57,8 +57,12 @@ class MagicBytesSnifferTest {
         assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.DOCX, validResult))
         assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.ODT, validResult))
         assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.XLSX, validResult))
+        assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.ODS, validResult))
         assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.PPTX, validResult))
+        assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.ODP, validResult))
         assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.DOC, validResult))
+        assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.XLS, validResult))
+        assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.PPT, validResult))
         assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.RTF, validResult))
 
         val encryptedZip = validZip.copyOf()
@@ -86,7 +90,11 @@ class MagicBytesSnifferTest {
         assertFalse(legacyResult.isPasswordProtected)
         assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.DOCX, legacyResult))
         assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.DOC, legacyResult))
+        assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.XLS, legacyResult))
+        assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.PPT, legacyResult))
         assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.ODT, legacyResult))
+        assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.ODS, legacyResult))
+        assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.ODP, legacyResult))
         assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.RTF, legacyResult))
 
         val utf16Encrypted = ole2Header +
@@ -138,7 +146,11 @@ class MagicBytesSnifferTest {
         assertEquals(SniffedFormat.RTF, rtfResult.format)
         assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.RTF, rtfResult))
         assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.ODT, rtfResult))
+        assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.ODS, rtfResult))
+        assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.ODP, rtfResult))
         assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.DOC, rtfResult))
+        assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.XLS, rtfResult))
+        assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.PPT, rtfResult))
 
         val doctypeHtml = "  <!DOCTYPE html><html><body>hi</body></html>"
             .toByteArray(StandardCharsets.UTF_8)
