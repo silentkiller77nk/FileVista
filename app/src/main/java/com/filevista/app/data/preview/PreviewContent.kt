@@ -1,6 +1,7 @@
 package com.filevista.app.data.preview
 
 import android.graphics.Bitmap
+import com.filevista.app.engine.image.ImageTechMetadata
 
 sealed interface PreviewContent {
     data class Text(
@@ -18,7 +19,17 @@ sealed interface PreviewContent {
 
     data class Image(
         val bitmap: Bitmap,
-        val animated: Boolean = false
+        val animated: Boolean = false,
+        val sourceUri: String? = null,
+        val metadata: ImageTechMetadata? = null,
+        val isFlipped: Boolean = false,
+        val sanitizedSvgHtml: String? = null
+    ) : PreviewContent
+
+    data class Svg(
+        val sanitizedHtml: String,
+        val metadata: ImageTechMetadata,
+        val sourceUri: String? = null
     ) : PreviewContent
 
     data class Pdf(

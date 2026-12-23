@@ -16,6 +16,10 @@ import com.filevista.app.data.SafFileRepository
 import com.filevista.app.data.editor.TextEditorCodec
 import com.filevista.app.data.model.FileItem
 import com.filevista.app.data.model.FileType
+import com.filevista.app.engine.image.ImageTechMetadata
+import com.filevista.app.engine.image.VectorSvgSandbox
+import com.filevista.app.engine.image.extractExifMetadata
+import com.filevista.app.engine.image.formatMegapixels
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -88,7 +92,7 @@ class FilePreviewRepository(
             PreviewKind.XML -> readText(uri, "XML")
             PreviewKind.CODE -> readText(uri, file.fileType.displayName)
             PreviewKind.IMAGE -> readImage(uri, file.name, effectiveMime, file.sizeBytes)
-            PreviewKind.SVG -> readSvg(uri)
+            PreviewKind.SVG -> readSvg(uri, file.sizeBytes)
             PreviewKind.UNSUPPORTED -> throw IOException("This file type cannot be previewed.")
         }
     }
@@ -355,8 +359,16 @@ class FilePreviewRepository(
 
         val extension = fileName.substringAfterLast('.', "").lowercase()
         val normalizedMime = FileType.normalizeMimeType(mimeType)
-        val animated = extension == "gif" || normalizedMime == "image/gif"
+        val isGif = extension == "gif" || normalizedMime == "image/gif"
+        val isWebp = extension == "webp" || normalizedMime == "image/webp"
+        val animated = isGif || (isWebp && detectAnimatedWebp(uri))
         val checkExif = extension in EXIF_EXTENSIONS || normalizedMime in EXIF_MIME_TYPES
+        val supportsRegionDecode = !animated &&
+            (extension in REGION_DECODE_EXTENSIONS || normalizedMime in REGION_DECODE_MIME_TYPES)
+        val colorSpaceLabel = bounds.outColorSpace?.name?.replace("_", " ")
+        val formatLabel = extension.uppercase(Locale.ROOT)
+            .ifBlank { FileType.fromMimeType(normalizedMime).displayName }
+
         val orientation = if (checkExif) {
             try {
                 openSizeLimitedImageStream(uri).use { input ->
@@ -372,6 +384,19 @@ class FilePreviewRepository(
             0 to false
         }
 
+        val techMetadata = extractExifMetadata(
+            contentResolver = contentResolver,
+            uri = uri,
+            width = bounds.outWidth,
+            height = bounds.outHeight,
+            formatLabel = formatLabel,
+            fileSizeBytes = sizeBytes,
+            colorSpaceLabel = colorSpaceLabel,
+            isAnimated = animated,
+            supportsLosslessRegionDecode = supportsRegionDecode,
+            readExif = checkExif
+        ).copy(orientationDegrees = orientation.first)
+
         val options = BitmapFactory.Options().apply {
             inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight)
             inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -381,7 +406,13 @@ class FilePreviewRepository(
         } ?: throw IOException("Unable to decode this image.")
 
         if (orientation.first == 0 && !orientation.second) {
-            return PreviewContent.Image(decoded, animated)
+            return PreviewContent.Image(
+                bitmap = decoded,
+                animated = animated,
+                sourceUri = uri.toString(),
+                metadata = techMetadata,
+                isFlipped = false
+            )
         }
 
         val matrix = Matrix().apply {
@@ -405,7 +436,39 @@ class FilePreviewRepository(
         if (corrected !== decoded) {
             recycleBitmap(decoded)
         }
-        return PreviewContent.Image(corrected, animated)
+        return PreviewContent.Image(
+            bitmap = corrected,
+            animated = animated,
+            sourceUri = uri.toString(),
+            metadata = techMetadata,
+            isFlipped = orientation.second
+        )
+    }
+
+    private fun detectAnimatedWebp(uri: Uri): Boolean {
+        return try {
+            openSizeLimitedImageStream(uri).use { stream ->
+                val header = ByteArray(32)
+                val read = stream.read(header)
+                if (read < 21) return false
+                // RIFF....WEBP followed by VP8X chunk with animation bit (0x02) at offset 20.
+                val isRiffWebp = header[0] == 'R'.code.toByte() &&
+                    header[1] == 'I'.code.toByte() &&
+                    header[2] == 'F'.code.toByte() &&
+                    header[3] == 'F'.code.toByte() &&
+                    header[8] == 'W'.code.toByte() &&
+                    header[9] == 'E'.code.toByte() &&
+                    header[10] == 'B'.code.toByte() &&
+                    header[11] == 'P'.code.toByte()
+                val isVp8x = header[12] == 'V'.code.toByte() &&
+                    header[13] == 'P'.code.toByte() &&
+                    header[14] == '8'.code.toByte() &&
+                    header[15] == 'X'.code.toByte()
+                isRiffWebp && isVp8x && ((header[20].toInt() and 0x02) != 0)
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun openSizeLimitedImageStream(uri: Uri): InputStream {
@@ -443,21 +506,52 @@ class FilePreviewRepository(
     }
 
     /**
-     * Phase 6B-1 (S0-C): androidsvg is a single-threaded, pure-CPU rasterizer with no
-     * complexity or time guard, so a 3 MB SVG could block for 48s+ on a 4 GB device.
-     *
-     * Three bounds are now applied before any rasterization work starts:
-     *  1. a 768 KB input ceiling ([MAX_SVG_PREVIEW_BYTES]);
-     *  2. a vector-primitive census ([MAX_SVG_PRIMITIVE_TAGS]) that rejects dense artwork
-     *     with a clear, actionable message instead of hanging;
-     *  3. a 1536 px render cap plus the global [MAX_BITMAP_PIXELS] budget on the bitmap.
+     * Studio 4 SVG loader: supports SVGs up to 10 MB via [VectorSvgSandbox].
+     * Small/simple SVGs (`<= 256 KB` and `<= 1,500` primitives) also render a crisp
+     * androidsvg bitmap for legacy PreviewContent.Image compatibility, while attaching
+     * sanitized offline HTML for infinite vector zoom. Complex or large SVGs
+     * (`256 KB..10 MB` or `> 1,500` tags) return [PreviewContent.Svg] directly with
+     * zero software rasterization stall.
      */
-    private fun readSvg(uri: Uri): PreviewContent.Image {
-        val bounded = readBounded(uri, MAX_SVG_PREVIEW_BYTES)
-        if (bounded.truncated) throw IOException("This SVG exceeds the safe preview size limit.")
-        if (countSvgPrimitiveTags(bounded.bytes) > MAX_SVG_PRIMITIVE_TAGS) {
-            throw IOException("This SVG is too complex to preview smoothly on this device.")
+    private fun readSvg(uri: Uri, sizeBytes: Long): PreviewContent {
+        if (sizeBytes > VectorSvgSandbox.MAX_SVG_SANDBOX_BYTES) {
+            throw IOException("This SVG exceeds the 10 MB safe preview size limit.")
         }
+        val bounded = readBounded(uri, VectorSvgSandbox.MAX_SVG_SANDBOX_BYTES)
+        if (bounded.truncated) {
+            throw IOException("This SVG exceeds the 10 MB safe preview size limit.")
+        }
+        val rawSvg = decodeUtf8Bytes(bounded.bytes, truncated = false)
+        if (!rawSvg.contains("<svg", ignoreCase = true)) {
+            throw IOException("This SVG is invalid or unsupported.")
+        }
+
+        val sanitizedSvg = VectorSvgSandbox.sanitizeSvg(rawSvg)
+        val offlineHtml = VectorSvgSandbox.wrapInOfflineHtml(sanitizedSvg)
+        val primitiveCount = countSvgPrimitiveTags(bounded.bytes)
+        val canRasterizeSimple = bounded.bytes.size <= VectorSvgSandbox.MAX_SVG_SIMPLE_RASTER_BYTES &&
+            primitiveCount <= VectorSvgSandbox.MAX_SVG_SIMPLE_PRIMITIVE_TAGS
+
+        val (parsedW, parsedH) = VectorSvgSandbox.parseDimensions(sanitizedSvg)
+        if (!canRasterizeSimple) {
+            val metadata = ImageTechMetadata(
+                originalWidth = parsedW,
+                originalHeight = parsedH,
+                megapixels = formatMegapixels(parsedW, parsedH),
+                formatLabel = "SVG",
+                colorSpaceLabel = "Vector",
+                fileSizeBytes = if (sizeBytes > 0L) sizeBytes else bounded.bytes.size.toLong(),
+                orientationDegrees = 0,
+                isAnimated = false,
+                supportsLosslessRegionDecode = false
+            )
+            return PreviewContent.Svg(
+                sanitizedHtml = offlineHtml,
+                metadata = metadata,
+                sourceUri = uri.toString()
+            )
+        }
+
         val svg = try {
             SVG.setInternalEntitiesEnabled(false)
             SVG.getFromInputStream(ByteArrayInputStream(bounded.bytes))
@@ -467,9 +561,11 @@ class FilePreviewRepository(
         val viewBox = svg.documentViewBox
         val width = svg.documentWidth.takeIf { it.isFinite() && it > 0f }
             ?: viewBox?.width()?.takeIf { it.isFinite() && it > 0f }
+            ?: parsedW.takeIf { it > 0 }?.toFloat()
             ?: 512f
         val height = svg.documentHeight.takeIf { it.isFinite() && it > 0f }
             ?: viewBox?.height()?.takeIf { it.isFinite() && it > 0f }
+            ?: parsedH.takeIf { it > 0 }?.toFloat()
             ?: 512f
         val scale = min(
             MAX_SVG_RENDER_DIMENSION / width,
@@ -477,8 +573,6 @@ class FilePreviewRepository(
         ).coerceAtMost(1f)
         var renderWidth = max(1, (width * scale).toInt())
         var renderHeight = max(1, (height * scale).toInt())
-        // The dimension cap alone keeps a square SVG at 1536*1536 (2.36 MP), but an extreme
-        // aspect ratio could still exceed the shared bitmap pixel budget; clamp it explicitly.
         val pixels = renderWidth.toLong() * renderHeight
         if (pixels > MAX_BITMAP_PIXELS) {
             val factor = sqrt(MAX_BITMAP_PIXELS.toDouble() / pixels)
@@ -496,7 +590,24 @@ class FilePreviewRepository(
             recycleBitmap(bitmap)
             throw error
         }
-        return PreviewContent.Image(bitmap)
+        val metadata = ImageTechMetadata(
+            originalWidth = width.toInt(),
+            originalHeight = height.toInt(),
+            megapixels = formatMegapixels(width.toInt(), height.toInt()),
+            formatLabel = "SVG",
+            colorSpaceLabel = "Vector",
+            fileSizeBytes = if (sizeBytes > 0L) sizeBytes else bounded.bytes.size.toLong(),
+            orientationDegrees = 0,
+            isAnimated = false,
+            supportsLosslessRegionDecode = false
+        )
+        return PreviewContent.Image(
+            bitmap = bitmap,
+            animated = false,
+            sourceUri = uri.toString(),
+            metadata = metadata,
+            sanitizedSvgHtml = offlineHtml
+        )
     }
 
     private fun readBounded(uri: Uri, limit: Int): BoundedInputReader.Result {
@@ -512,6 +623,8 @@ class FilePreviewRepository(
     companion object {
         private val EXIF_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
         private val EXIF_MIME_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/x-png", "image/webp")
+        private val REGION_DECODE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
+        private val REGION_DECODE_MIME_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/x-png", "image/webp")
 
         /** Phase 7B: HTML sections whose contents are never rendered as preview text. */
         private val HTML_SKIP_CONTENT_TAGS = setOf("script", "style", "head")
@@ -543,19 +656,12 @@ class FilePreviewRepository(
 
         private const val MAX_TEXT_BYTES = 2 * 1024 * 1024
 
-        /**
-         * Phase 6B-1 (S0-B): pretty-printing is opt-in only for JSON up to this size, because
+        /** Phase 6B-1 (S0-B): pretty-printing is opt-in only for JSON up to this size, because
          * `JSONObject.toString(2)` can emit several times the input length.
          */
         private const val MAX_JSON_PRETTY_PRINT_BYTES = 64 * 1024
 
-        /** Phase 6B-1 (S0-C): SVG input ceiling. Was 3 MB, which rasterized for 48s+ on 4 GB devices. */
-        private const val MAX_SVG_PREVIEW_BYTES = 768 * 1024
-
-        /** Phase 6B-1 (S0-C): maximum vector primitives accepted before refusing to render. */
-        private const val MAX_SVG_PRIMITIVE_TAGS = 3_500
-
-        /** Phase 6B-1 (S0-C): SVG rasterization is capped tighter than raster images. */
+        /** Studio 4: software SVG rasterization cap (bigger SVGs use hardened offline WebView). */
         private const val MAX_SVG_RENDER_DIMENSION = 1536
 
         private const val MAX_IMAGE_BYTES = 32 * 1024 * 1024

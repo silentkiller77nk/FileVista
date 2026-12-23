@@ -1,0 +1,198 @@
+package com.filevista.app.engine.image
+
+import android.annotation.SuppressLint
+import android.graphics.Color
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import java.io.ByteArrayInputStream
+
+/**
+ * Hardened offline sanitizer and WebView wrapper for vector SVGs (up to 10 MB).
+ * Strips active scripts, event handlers, DOCTYPE/ENTITY declarations, and external URIs
+ * while preserving pure vector geometry, gradients, `#id` refs, and `<style>`.
+ */
+object VectorSvgSandbox {
+    const val MAX_SVG_SANDBOX_BYTES = 10 * 1024 * 1024
+    const val MAX_SVG_SIMPLE_RASTER_BYTES = 256 * 1024
+    const val MAX_SVG_SIMPLE_PRIMITIVE_TAGS = 1_500
+
+    private val DOCTYPE_OR_ENTITY_REGEX = Regex(
+        """<!(?:DOCTYPE|ENTITY)\b[^>\[]*(?:\[[^\]]*\])?[^>]*>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val SCRIPT_BLOCK_REGEX = Regex(
+        """<script\b[^>]*>.*?</script\s*>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val SCRIPT_SELF_CLOSING_REGEX = Regex(
+        """<script\b[^>]*/>""",
+        RegexOption.IGNORE_CASE
+    )
+    private val FOREIGN_OBJECT_BLOCK_REGEX = Regex(
+        """<foreignObject\b[^>]*>.*?</foreignObject\s*>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val EVENT_HANDLER_ATTR_REGEX = Regex(
+        """\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val HREF_ATTR_REGEX = Regex(
+        """(\s+(?:xlink:)?(?:href|src)\s*=\s*)(?:"([^"]*)"|'([^']*)')""",
+        RegexOption.IGNORE_CASE
+    )
+    private val CSS_URL_REGEX = Regex(
+        """url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val VIEWBOX_REGEX = Regex(
+        """viewBox\s*=\s*["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)\s*["']""",
+        RegexOption.IGNORE_CASE
+    )
+    private val WIDTH_ATTR_REGEX = Regex("""\bwidth\s*=\s*["']\s*([\d.]+)""", RegexOption.IGNORE_CASE)
+    private val HEIGHT_ATTR_REGEX = Regex("""\bheight\s*=\s*["']\s*([\d.]+)""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Pure-Kotlin SVG sanitizer safe to run in JVM unit tests and off the main thread.
+     */
+    fun sanitizeSvg(rawSvg: String): String {
+        var cleaned = rawSvg.removePrefix("\uFEFF")
+        cleaned = DOCTYPE_OR_ENTITY_REGEX.replace(cleaned, "")
+        cleaned = SCRIPT_BLOCK_REGEX.replace(cleaned, "")
+        cleaned = SCRIPT_SELF_CLOSING_REGEX.replace(cleaned, "")
+        cleaned = FOREIGN_OBJECT_BLOCK_REGEX.replace(cleaned, "")
+        cleaned = EVENT_HANDLER_ATTR_REGEX.replace(cleaned, "")
+
+        cleaned = HREF_ATTR_REGEX.replace(cleaned) { match ->
+            val prefix = match.groupValues[1]
+            val value = match.groupValues[2].ifEmpty { match.groupValues[3] }.trim()
+            if (isSafeSvgUri(value)) {
+                match.value
+            } else {
+                """${prefix}""""
+            }
+        }
+
+        cleaned = CSS_URL_REGEX.replace(cleaned) { match ->
+            val rawUrl = (match.groupValues[1].ifEmpty {
+                match.groupValues[2].ifEmpty { match.groupValues[3] }
+            }).trim()
+            if (isSafeSvgUri(rawUrl)) match.value else "none"
+        }
+
+        return cleaned
+    }
+
+    /**
+     * Extracts best-effort intrinsic SVG dimensions from `viewBox` or `width`/`height` attributes.
+     */
+    fun parseDimensions(svgSource: String): Pair<Int, Int> {
+        val viewBoxMatch = VIEWBOX_REGEX.find(svgSource)
+        if (viewBoxMatch != null) {
+            val w = viewBoxMatch.groupValues[1].toFloatOrNull()?.toInt() ?: 0
+            val h = viewBoxMatch.groupValues[2].toFloatOrNull()?.toInt() ?: 0
+            if (w > 0 && h > 0) return w to h
+        }
+        val width = WIDTH_ATTR_REGEX.find(svgSource)?.groupValues?.get(1)?.toFloatOrNull()?.toInt() ?: 0
+        val height = HEIGHT_ATTR_REGEX.find(svgSource)?.groupValues?.get(1)?.toFloatOrNull()?.toInt() ?: 0
+        return width.coerceAtLeast(0) to height.coerceAtLeast(0)
+    }
+
+    /**
+     * Wraps a sanitized SVG in a minimal self-contained offline HTML document with a strict CSP.
+     */
+    fun wrapInOfflineHtml(sanitizedSvg: String): String {
+        return """<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, maximum-scale=10.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
+<style>
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+}
+svg {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  display: block;
+}
+</style>
+</head>
+<body>
+$sanitizedSvg
+</body>
+</html>"""
+    }
+
+    /**
+     * Configures a fail-closed, strictly offline [WebView] instance for rendering sanitized SVGs.
+     */
+    @SuppressLint("SetJavaScriptEnabled")
+    fun configureHardenedWebView(webView: WebView) {
+        webView.setBackgroundColor(Color.TRANSPARENT)
+        webView.settings.apply {
+            javaScriptEnabled = false
+            allowFileAccess = false
+            allowContentAccess = false
+            blockNetworkLoads = true
+            blockNetworkImage = true
+            domStorageEnabled = false
+            databaseEnabled = false
+            builtInZoomControls = true
+            displayZoomControls = false
+            setSupportZoom(true)
+            loadWithOverviewMode = true
+            useWideViewPort = true
+        }
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean = true
+
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val url = request?.url?.toString()?.trim().orEmpty()
+                if (url.equals("about:blank", ignoreCase = true)) {
+                    return super.shouldInterceptRequest(view, request)
+                }
+                return WebResourceResponse(
+                    "text/plain",
+                    "UTF-8",
+                    403,
+                    "Forbidden",
+                    emptyMap(),
+                    ByteArrayInputStream(ByteArray(0))
+                )
+            }
+        }
+    }
+
+    fun loadSandboxedHtml(webView: WebView, html: String) {
+        webView.loadDataWithBaseURL("about:blank", html, "text/html", "UTF-8", null)
+    }
+
+    internal fun isSafeSvgUri(uri: String): Boolean {
+        if (uri.isEmpty()) return false
+        if (uri.startsWith("#")) return true
+        val lower = uri.lowercase()
+        return lower.startsWith("data:image/png;base64,") ||
+            lower.startsWith("data:image/jpeg;base64,") ||
+            lower.startsWith("data:image/webp;base64,") ||
+            lower.startsWith("data:image/gif;base64,")
+    }
+}

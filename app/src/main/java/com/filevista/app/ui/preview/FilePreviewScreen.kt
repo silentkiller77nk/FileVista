@@ -1,6 +1,7 @@
 package com.filevista.app.ui.preview
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
@@ -64,6 +65,7 @@ import com.filevista.app.ui.theme.badgeColor
 import com.filevista.app.ui.viewer.StudioTopBar
 import com.filevista.app.ui.viewer.ViewerErrorState
 import com.filevista.app.ui.viewer.code.CodeStudioUi
+import com.filevista.app.ui.viewer.image.ImageReviewerUi
 
 @Composable
 fun FilePreviewScreen(
@@ -85,65 +87,72 @@ fun FilePreviewScreen(
     }
     var zoom by rememberSaveable(zoomKey) { mutableFloatStateOf(1f) }
     var showInfo by rememberSaveable { mutableStateOf(false) }
+    var imageChromeVisible by rememberSaveable(file.uriString) { mutableStateOf(true) }
 
+    val isImageStudio = readyContent is PreviewContent.Image || readyContent is PreviewContent.Svg
     val extension = file.name.substringAfterLast('.', "").uppercase()
         .ifBlank { stringResource(R.string.default_document_name) }
-    val isSvg = file.name.substringAfterLast('.', "").equals("svg", ignoreCase = true)
 
     Scaffold(
         modifier = modifier
             .fillMaxSize()
             .testTag(TestTags.PREVIEW_SCREEN),
         topBar = {
-            StudioTopBar(
-                title = file.name,
-                badgeText = extension,
-                badgeColor = file.fileType.studioCategory.badgeColor(),
-                subtitle = "${file.formattedSize} · ${file.formattedDate}",
-                onBack = onBack,
-                backButtonTestTag = TestTags.PREVIEW_BACK_BUTTON,
-                actions = {
-                    // Phase 6B-2 (S1-A): the editor rejects files above 2 MB, so the
-                    // Edit action is hidden for larger files (unknown size, e.g. -1 or
-                    // 0, keeps Edit available and lets the editor report precisely).
-                    if (file.fileType.canEdit && file.sizeBytes <= MAX_EDITABLE_FILE_BYTES) {
-                        TextButton(
-                            onClick = onEdit,
-                            modifier = Modifier.testTag(TestTags.PREVIEW_EDIT_BUTTON)
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = null)
-                            Text(" ${stringResource(R.string.action_edit)}")
+            AnimatedVisibility(
+                visible = !isImageStudio || imageChromeVisible,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                StudioTopBar(
+                    title = file.name,
+                    badgeText = extension,
+                    badgeColor = file.fileType.studioCategory.badgeColor(),
+                    subtitle = "${file.formattedSize} · ${file.formattedDate}",
+                    onBack = onBack,
+                    backButtonTestTag = TestTags.PREVIEW_BACK_BUTTON,
+                    actions = {
+                        // Phase 6B-2 (S1-A): the editor rejects files above 2 MB, so the
+                        // Edit action is hidden for larger files (unknown size, e.g. -1 or
+                        // 0, keeps Edit available and lets the editor report precisely).
+                        if (file.fileType.canEdit && file.sizeBytes <= MAX_EDITABLE_FILE_BYTES) {
+                            TextButton(
+                                onClick = onEdit,
+                                modifier = Modifier.testTag(TestTags.PREVIEW_EDIT_BUTTON)
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = null)
+                                Text(" ${stringResource(R.string.action_edit)}")
+                            }
                         }
-                    }
-                    if (onToggleFavorite != null) {
+                        if (onToggleFavorite != null) {
+                            IconButton(
+                                onClick = onToggleFavorite,
+                                modifier = Modifier.testTag(TestTags.PREVIEW_FAVORITE_BUTTON)
+                            ) {
+                                Icon(
+                                    imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    contentDescription = stringResource(
+                                        if (isFavorite) R.string.cd_remove_favorite else R.string.cd_add_favorite
+                                    ),
+                                    tint = if (isFavorite) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
                         IconButton(
-                            onClick = onToggleFavorite,
-                            modifier = Modifier.testTag(TestTags.PREVIEW_FAVORITE_BUTTON)
+                            onClick = { showInfo = true },
+                            modifier = Modifier.testTag(TestTags.PREVIEW_INFO_BUTTON)
                         ) {
                             Icon(
-                                imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                contentDescription = stringResource(
-                                    if (isFavorite) R.string.cd_remove_favorite else R.string.cd_add_favorite
-                                ),
-                                tint = if (isFavorite) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
+                                imageVector = Icons.Default.Info,
+                                contentDescription = stringResource(R.string.cd_file_info)
                             )
                         }
                     }
-                    IconButton(
-                        onClick = { showInfo = true },
-                        modifier = Modifier.testTag(TestTags.PREVIEW_INFO_BUTTON)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = stringResource(R.string.cd_file_info)
-                        )
-                    }
-                }
-            )
+                )
+            }
         }
     ) { padding ->
         AnimatedContent(
@@ -225,26 +234,26 @@ fun FilePreviewScreen(
                             is PreviewContent.Xlsx -> XlsxPreview(content)
                             is PreviewContent.Pptx -> PptxPreview(content)
                             is PreviewContent.Image -> {
-                                ZoomControls(zoom = zoom, onZoomChange = { zoom = it })
-                                ZoomableBitmap(
-                                    bitmap = content.bitmap,
-                                    zoom = zoom,
-                                    onZoomChange = { zoom = it },
-                                    resetKey = zoomKey,
-                                    contentDescription = file.name,
-                                    paperSurface = isSvg,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag(TestTags.PREVIEW_IMAGE)
+                                ImageReviewerUi(
+                                    fileName = file.name,
+                                    formattedSize = file.formattedSize,
+                                    bitmapContent = content,
+                                    chromeVisible = imageChromeVisible,
+                                    onToggleChrome = { imageChromeVisible = !imageChromeVisible },
+                                    showInfoSheet = showInfo,
+                                    onDismissInfoSheet = { showInfo = false }
                                 )
-                                if (content.animated) {
-                                    Text(
-                                        text = stringResource(R.string.preview_animated_note),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(12.dp)
-                                    )
-                                }
+                            }
+                            is PreviewContent.Svg -> {
+                                ImageReviewerUi(
+                                    fileName = file.name,
+                                    formattedSize = file.formattedSize,
+                                    svgContent = content,
+                                    chromeVisible = imageChromeVisible,
+                                    onToggleChrome = { imageChromeVisible = !imageChromeVisible },
+                                    showInfoSheet = showInfo,
+                                    onDismissInfoSheet = { showInfo = false }
+                                )
                             }
                             is PreviewContent.Pdf -> {
                                 if (isPaging) {
@@ -313,7 +322,7 @@ fun FilePreviewScreen(
         }
     }
 
-    if (showInfo) {
+    if (showInfo && !isImageStudio) {
         FileDetailsDialog(file = file, onDismiss = { showInfo = false })
     }
 }
