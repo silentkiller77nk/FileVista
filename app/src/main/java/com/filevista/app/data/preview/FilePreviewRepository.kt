@@ -23,6 +23,10 @@ import com.filevista.app.engine.image.ImageTechMetadata
 import com.filevista.app.engine.image.VectorSvgSandbox
 import com.filevista.app.engine.image.extractExifMetadata
 import com.filevista.app.engine.image.formatMegapixels
+import com.filevista.app.engine.presentation.LegacyPptParser
+import com.filevista.app.engine.presentation.OdpParser
+import com.filevista.app.engine.spreadsheet.LegacyXlsParser
+import com.filevista.app.engine.spreadsheet.OdsParser
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -89,7 +93,11 @@ class FilePreviewRepository(
             PreviewKind.RTF -> readRtf(uri, file.sizeBytes)
             PreviewKind.DOC -> readDoc(uri, file.sizeBytes)
             PreviewKind.XLSX -> readXlsx(uri, file.sizeBytes)
+            PreviewKind.ODS -> readOds(uri, file.sizeBytes)
+            PreviewKind.XLS -> readXls(uri, file.sizeBytes)
             PreviewKind.PPTX -> readPptx(uri, file.sizeBytes)
+            PreviewKind.ODP -> readOdp(uri, file.sizeBytes)
+            PreviewKind.PPT -> readPpt(uri, file.sizeBytes)
             PreviewKind.TEXT -> readText(uri, "TEXT")
             PreviewKind.MARKDOWN -> readText(uri, "Markdown")
             PreviewKind.JSON -> readJson(uri)
@@ -273,6 +281,28 @@ class FilePreviewRepository(
         ).use { XlsxParser.parse(it) }
     }
 
+    private fun readOds(uri: Uri, sizeBytes: Long): PreviewContent.Xlsx {
+        ensureOoxmlSizeLimit(sizeBytes)
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IOException("Unable to open this ODS spreadsheet.")
+        return SizeLimitedInputStream(
+            input = input,
+            maxBytes = MAX_OOXML_FILE_BYTES,
+            errorMessage = OOXML_SIZE_LIMIT_MESSAGE
+        ).use { OdsParser.parse(it) }
+    }
+
+    private fun readXls(uri: Uri, sizeBytes: Long): PreviewContent.Xlsx {
+        ensureOoxmlSizeLimit(sizeBytes)
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IOException("Unable to open this XLS workbook.")
+        return SizeLimitedInputStream(
+            input = input,
+            maxBytes = MAX_OOXML_FILE_BYTES,
+            errorMessage = OOXML_SIZE_LIMIT_MESSAGE
+        ).use { LegacyXlsParser.parse(it) }
+    }
+
     private fun readPptx(uri: Uri, sizeBytes: Long): PreviewContent.Pptx {
         ensureOoxmlSizeLimit(sizeBytes)
         val input = contentResolver.openInputStream(uri)
@@ -282,6 +312,28 @@ class FilePreviewRepository(
             maxBytes = MAX_OOXML_FILE_BYTES,
             errorMessage = OOXML_SIZE_LIMIT_MESSAGE
         ).use { PptxParser.parse(it) }
+    }
+
+    private fun readOdp(uri: Uri, sizeBytes: Long): PreviewContent.Pptx {
+        ensureOoxmlSizeLimit(sizeBytes)
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IOException("Unable to open this ODP presentation.")
+        return SizeLimitedInputStream(
+            input = input,
+            maxBytes = MAX_OOXML_FILE_BYTES,
+            errorMessage = OOXML_SIZE_LIMIT_MESSAGE
+        ).use { OdpParser.parse(it) }
+    }
+
+    private fun readPpt(uri: Uri, sizeBytes: Long): PreviewContent.Pptx {
+        ensureOoxmlSizeLimit(sizeBytes)
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IOException("Unable to open this PPT presentation.")
+        return SizeLimitedInputStream(
+            input = input,
+            maxBytes = MAX_OOXML_FILE_BYTES,
+            errorMessage = OOXML_SIZE_LIMIT_MESSAGE
+        ).use { LegacyPptParser.parse(it) }
     }
 
     private fun ensureOoxmlSizeLimit(sizeBytes: Long) {

@@ -48,9 +48,6 @@ import com.filevista.app.data.preview.PreviewContent
 import com.filevista.app.ui.TestTags
 import com.filevista.app.ui.components.MAX_EDITABLE_FILE_BYTES
 import com.filevista.app.ui.files.FileDetailsDialog
-import com.filevista.app.ui.preview.components.CsvTablePreview
-import com.filevista.app.ui.preview.components.PptxPreview
-import com.filevista.app.ui.preview.components.XlsxPreview
 import com.filevista.app.ui.theme.FileVistaTheme
 import com.filevista.app.ui.theme.badgeColor
 import com.filevista.app.ui.viewer.StudioTopBar
@@ -62,6 +59,9 @@ import com.filevista.app.ui.viewer.document.TextDocumentReaderUi
 import com.filevista.app.ui.viewer.image.ImageReviewerUi
 import com.filevista.app.ui.viewer.markup.HtmlStudioUi
 import com.filevista.app.ui.viewer.markup.XmlStudioUi
+import com.filevista.app.ui.viewer.presentation.SlideDeckStudioUi
+import com.filevista.app.ui.viewer.spreadsheet.CsvSpreadsheetStudioUi
+import com.filevista.app.ui.viewer.spreadsheet.WorkbookSpreadsheetStudioUi
 
 @Composable
 fun FilePreviewScreen(
@@ -86,9 +86,11 @@ fun FilePreviewScreen(
     var immersiveChromeVisible by rememberSaveable(file.uriString) { mutableStateOf(true) }
     var docSearchOpen by rememberSaveable(file.uriString) { mutableStateOf(false) }
     var docSettingsOpen by rememberSaveable(file.uriString) { mutableStateOf(false) }
+    var sheetSearchOpen by rememberSaveable(file.uriString) { mutableStateOf(false) }
 
     val isImageStudio = readyContent is PreviewContent.Image || readyContent is PreviewContent.Svg
     val isPdfStudio = readyContent is PreviewContent.Pdf
+    val isSpreadsheetStudio = readyContent is PreviewContent.Xlsx || readyContent is PreviewContent.Csv
     val isReflowableDocStudio = readyContent is PreviewContent.Docx || (
         readyContent is PreviewContent.Text &&
             !readyContent.isHtml &&
@@ -129,6 +131,15 @@ fun FilePreviewScreen(
                                 Text(
                                     text = "Aa",
                                     fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else if (isSpreadsheetStudio) {
+                            IconButton(
+                                onClick = { sheetSearchOpen = !sheetSearchOpen }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = "Search spreadsheet"
                                 )
                             }
                         }
@@ -271,7 +282,11 @@ fun FilePreviewScreen(
                                     }
                                 }
                             }
-                            is PreviewContent.Csv -> CsvTablePreview(content)
+                            is PreviewContent.Csv -> CsvSpreadsheetStudioUi(
+                                content = content,
+                                searchOpen = sheetSearchOpen,
+                                onCloseSearch = { sheetSearchOpen = false }
+                            )
                             is PreviewContent.Docx -> RichDocumentReaderUi(
                                 content = content,
                                 searchOpen = docSearchOpen,
@@ -280,8 +295,12 @@ fun FilePreviewScreen(
                                 onDismissSettingsSheet = { docSettingsOpen = false },
                                 onRequestSettingsSheet = { docSettingsOpen = true }
                             )
-                            is PreviewContent.Xlsx -> XlsxPreview(content)
-                            is PreviewContent.Pptx -> PptxPreview(content)
+                            is PreviewContent.Xlsx -> WorkbookSpreadsheetStudioUi(
+                                content = content,
+                                searchOpen = sheetSearchOpen,
+                                onCloseSearch = { sheetSearchOpen = false }
+                            )
+                            is PreviewContent.Pptx -> SlideDeckStudioUi(content = content)
                             is PreviewContent.Image -> {
                                 ImageReviewerUi(
                                     fileName = file.name,

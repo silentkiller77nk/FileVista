@@ -197,7 +197,7 @@ object LegacyPptParser {
                 PreviewContent.PptxSlideGroup(text = value, isTitle = textIdx == 0)
             }
             val matchedById = slideIdsByOrder.getOrNull(index)?.let { notesBySlideId[it] }
-            val fallbackByOrder = if (notesBySlideId.isEmpty()) {
+            val fallbackByOrder = if (notesBySlideId.isEmpty() || slideIdsByOrder.isEmpty()) {
                 notesList.getOrNull(index)?.lines?.joinToString("\n")?.trim()?.ifEmpty { null }
             } else {
                 null

@@ -199,10 +199,14 @@ object MagicBytesSniffer {
         PreviewKind.DOCX,
         PreviewKind.ODT,
         PreviewKind.XLSX,
-        PreviewKind.PPTX -> sniff.format == SniffedFormat.ZIP_CONTAINER ||
+        PreviewKind.ODS,
+        PreviewKind.PPTX,
+        PreviewKind.ODP -> sniff.format == SniffedFormat.ZIP_CONTAINER ||
             (sniff.format == SniffedFormat.OLE2_LEGACY_OFFICE && sniff.isPasswordProtected)
         PreviewKind.RTF -> sniff.format == SniffedFormat.RTF
-        PreviewKind.DOC -> sniff.format == SniffedFormat.OLE2_LEGACY_OFFICE
+        PreviewKind.DOC,
+        PreviewKind.XLS,
+        PreviewKind.PPT -> sniff.format == SniffedFormat.OLE2_LEGACY_OFFICE
         PreviewKind.IMAGE -> sniff.format == SniffedFormat.PNG ||
             sniff.format == SniffedFormat.JPEG ||
             sniff.format == SniffedFormat.WEBP ||

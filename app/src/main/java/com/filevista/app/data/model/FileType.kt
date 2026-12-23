@@ -106,6 +106,28 @@ enum class FileType(
         studioCategory = FormatCategory.PRESENTATION,
         accessTier = AccessTier.PREMIUM
     ),
+    ODP(
+        extension = "odp",
+        displayName = "ODP",
+        category = FileCategory.DOCUMENTS,
+        canEdit = false,
+        mimeType = "application/vnd.oasis.opendocument.presentation",
+        badgeColor = 0xFFF97316,
+        previewKind = PreviewKind.ODP,
+        studioCategory = FormatCategory.PRESENTATION,
+        accessTier = AccessTier.PREMIUM
+    ),
+    PPT(
+        extension = "ppt",
+        displayName = "PPT",
+        category = FileCategory.DOCUMENTS,
+        canEdit = false,
+        mimeType = "application/vnd.ms-powerpoint",
+        badgeColor = 0xFFF97316,
+        previewKind = PreviewKind.PPT,
+        studioCategory = FormatCategory.PRESENTATION,
+        accessTier = AccessTier.PREMIUM
+    ),
 
     // Notes & Editable text
     TXT(
@@ -155,6 +177,28 @@ enum class FileType(
         mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         badgeColor = 0xFF059669,
         previewKind = PreviewKind.XLSX,
+        studioCategory = FormatCategory.SPREADSHEET,
+        accessTier = AccessTier.PREMIUM
+    ),
+    ODS(
+        extension = "ods",
+        displayName = "ODS",
+        category = FileCategory.SHEETS,
+        canEdit = false,
+        mimeType = "application/vnd.oasis.opendocument.spreadsheet",
+        badgeColor = 0xFF10B981,
+        previewKind = PreviewKind.ODS,
+        studioCategory = FormatCategory.SPREADSHEET,
+        accessTier = AccessTier.PREMIUM
+    ),
+    XLS(
+        extension = "xls",
+        displayName = "XLS",
+        category = FileCategory.SHEETS,
+        canEdit = false,
+        mimeType = "application/vnd.ms-excel",
+        badgeColor = 0xFF10B981,
+        previewKind = PreviewKind.XLS,
         studioCategory = FormatCategory.SPREADSHEET,
         accessTier = AccessTier.PREMIUM
     ),
