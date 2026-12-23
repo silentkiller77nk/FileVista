@@ -67,7 +67,8 @@ sealed interface PreviewContent {
 
     data class PptxSlide(
         val slideNumber: Int,
-        val groups: List<PptxSlideGroup>
+        val groups: List<PptxSlideGroup>,
+        val notes: String? = null
     )
 
     data class Pptx(

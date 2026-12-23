@@ -31,17 +31,23 @@ object PptxParser {
         var relsXml: ByteArray? = null
         val seenSlidePaths = linkedSetOf<String>()
         val slideEntries = linkedMapOf<String, ByteArray>()
+        val slideRelsEntries = linkedMapOf<String, ByteArray>()
+        val notesEntries = linkedMapOf<String, ByteArray>()
 
         OoxmlSupport.streamZipEntries(
             input = input,
             entryFilter = { name ->
                 val isSlide = name.startsWith("ppt/slides/slide") && name.endsWith(".xml")
+                val isSlideRels = name.startsWith("ppt/slides/_rels/slide") && name.endsWith(".xml.rels")
+                val isNotes = name.startsWith("ppt/notesSlides/notesSlide") && name.endsWith(".xml")
                 if (isSlide) {
                     seenSlidePaths.add(name)
                 }
                 name == "ppt/presentation.xml" ||
                     name == "ppt/_rels/presentation.xml.rels" ||
-                    (isSlide && (allowedSlides == null || name in allowedSlides!!))
+                    (isSlide && (allowedSlides == null || name in allowedSlides!!)) ||
+                    isSlideRels ||
+                    isNotes
             }
         ) { name, bytes ->
             when {
@@ -63,6 +69,12 @@ object PptxParser {
                 }
                 name.startsWith("ppt/slides/slide") && name.endsWith(".xml") -> {
                     slideEntries[name] = bytes
+                }
+                name.startsWith("ppt/slides/_rels/slide") && name.endsWith(".xml.rels") -> {
+                    slideRelsEntries[name] = bytes
+                }
+                name.startsWith("ppt/notesSlides/notesSlide") && name.endsWith(".xml") -> {
+                    notesEntries[name] = bytes
                 }
             }
         }
@@ -89,9 +101,11 @@ object PptxParser {
         val slides = availableOrdered.take(maxSlides).mapIndexed { index, path ->
             val slideXml = slideEntries.getValue(path)
             val groups = parseSlide(slideXml)
+            val notes = resolveSlideNotes(path, slideRelsEntries, notesEntries)
             PreviewContent.PptxSlide(
                 slideNumber = index + 1,
-                groups = groups
+                groups = groups,
+                notes = notes
             )
         }
 
@@ -240,6 +254,93 @@ object PptxParser {
             }
         })
         return groups
+    }
+
+    private fun resolveSlideNotes(
+        slidePath: String,
+        slideRelsEntries: Map<String, ByteArray>,
+        notesEntries: Map<String, ByteArray>
+    ): String? {
+        if (slideRelsEntries.isEmpty() || notesEntries.isEmpty()) return null
+        val slideFileName = slidePath.substringAfterLast('/')
+        val relsPath = "ppt/slides/_rels/$slideFileName.rels"
+        val relsBytes = slideRelsEntries[relsPath] ?: return null
+        val relsMap = runCatching { OoxmlSupport.parseRelationships(relsBytes) }.getOrNull() ?: return null
+        val notesPath = relsMap.values
+            .map { OoxmlSupport.resolveTarget("ppt/slides", it) }
+            .firstOrNull { it in notesEntries }
+            ?: return null
+        val notesBytes = notesEntries[notesPath] ?: return null
+        return runCatching { parseNotesSlide(notesBytes) }.getOrNull()
+    }
+
+    private fun parseNotesSlide(bytes: ByteArray): String? {
+        val lines = mutableListOf<String>()
+        OoxmlSupport.parseXml(bytes, object : DefaultHandler() {
+            private var inShape = false
+            private var isSlideNumPlaceholder = false
+            private var inParagraph = false
+            private var inText = false
+            private var inField = false
+            private val buffer = StringBuilder()
+
+            override fun startElement(
+                uri: String?,
+                localName: String?,
+                qName: String?,
+                attributes: Attributes
+            ) {
+                val name = localName?.takeIf { it.isNotEmpty() }
+                    ?: qName?.substringAfter(':')
+                    ?: return
+                when (name) {
+                    "sp" -> {
+                        inShape = true
+                        isSlideNumPlaceholder = false
+                    }
+                    "ph" -> if (inShape) {
+                        val phType = attributes.getValue("type")?.lowercase()
+                        if (phType == "sldnum" || phType == "sldimg" || phType == "hdr" || phType == "ftr" || phType == "dt") {
+                            isSlideNumPlaceholder = true
+                        }
+                    }
+                    "fld" -> inField = true
+                    "p" -> if (inShape && !isSlideNumPlaceholder) {
+                        inParagraph = true
+                        buffer.setLength(0)
+                    }
+                    "t" -> if (inParagraph && !inField) inText = true
+                    "br" -> if (inParagraph && !inField && buffer.length < MAX_SHAPE_CHARS) buffer.append('\n')
+                }
+            }
+
+            override fun characters(ch: CharArray, start: Int, length: Int) {
+                if (!inText || !inParagraph || isSlideNumPlaceholder) return
+                val remaining = MAX_SHAPE_CHARS - buffer.length
+                if (remaining > 0) buffer.append(ch, start, minOf(length, remaining))
+            }
+
+            override fun endElement(uri: String?, localName: String?, qName: String?) {
+                val name = localName?.takeIf { it.isNotEmpty() }
+                    ?: qName?.substringAfter(':')
+                    ?: return
+                when (name) {
+                    "t" -> inText = false
+                    "fld" -> inField = false
+                    "p" -> if (inParagraph) {
+                        val line = buffer.toString().trim()
+                        if (line.isNotEmpty()) lines.add(line)
+                        inParagraph = false
+                        buffer.setLength(0)
+                    }
+                    "sp" -> {
+                        inShape = false
+                        isSlideNumPlaceholder = false
+                    }
+                }
+            }
+        })
+        return lines.joinToString("\n").trim().ifEmpty { null }
     }
 
     private fun extractSlideNumber(path: String): Int {
