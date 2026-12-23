@@ -53,24 +53,36 @@ class TypeRegistryConsistencyTest {
     @Test
     fun legacyUnsupportedOfficeFormatsAreExcludedFromRegistryAndPicker() {
         val names = FileType.entries.map { it.name }.toSet()
-        assertFalse("DOC" in names)
-        assertFalse("RTF" in names)
         assertFalse("XLS" in names)
+        assertFalse("PPT" in names)
+        assertTrue("ODT" in names)
+        assertTrue("RTF" in names)
+        assertTrue("DOC" in names)
 
         val supportedExts = FileType.supportedExtensions()
-        assertFalse("doc" in supportedExts)
-        assertFalse("rtf" in supportedExts)
         assertFalse("xls" in supportedExts)
+        assertFalse("ppt" in supportedExts)
         assertFalse("zip" in supportedExts)
+        assertTrue("odt" in supportedExts)
+        assertTrue("rtf" in supportedExts)
+        assertTrue("doc" in supportedExts)
 
         val supportedMimes = FileType.supportedMimeTypes().toSet()
-        assertFalse("application/msword" in supportedMimes)
-        assertFalse("application/rtf" in supportedMimes)
+        assertTrue("application/vnd.oasis.opendocument.text" in supportedMimes)
+        assertTrue("application/rtf" in supportedMimes)
+        assertTrue("text/rtf" in supportedMimes)
+        assertTrue("application/msword" in supportedMimes)
         assertFalse("application/vnd.ms-excel" in supportedMimes)
+        assertFalse("application/vnd.ms-powerpoint" in supportedMimes)
         assertFalse("video/mp2t" in supportedMimes)
         assertTrue(supportedMimes.none { it.startsWith("video/") || it.startsWith("audio/") })
 
-        listOf("legacy.doc", "notes.rtf", "sheet.xls", "archive.zip").forEach { name ->
+        listOf(FileType.ODT, FileType.RTF, FileType.DOC).forEach { docType ->
+            assertEquals(FileCategory.DOCUMENTS, docType.category)
+            assertFalse(docType.canEdit)
+        }
+
+        listOf("sheet.xls", "deck.ppt", "archive.zip").forEach { name ->
             assertEquals(FileType.UNKNOWN, FileType.fromFileName(name))
             assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route(name))
             assertEquals(EditorSaveValidation.UNSUPPORTED_TYPE, TextEditorValidation.validate(name, "x"))
@@ -88,7 +100,7 @@ class TypeRegistryConsistencyTest {
         assertEquals(expectedEditable, FileType.editableExtensions())
 
         val expectedReadOnly = setOf(
-            "pdf", "docx", "xlsx", "pptx",
+            "pdf", "docx", "odt", "rtf", "doc", "xlsx", "pptx",
             "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"
         )
         expectedReadOnly.forEach { ext ->

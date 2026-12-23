@@ -27,7 +27,7 @@ class FormatMetadataTest {
         val actualPremium = FileType.entries.filter { it.accessTier == AccessTier.PREMIUM }.toSet()
 
         assertEquals(expectedFree, actualFree)
-        assertEquals(18, actualPremium.size)
+        assertEquals(21, actualPremium.size)
         assertEquals(
             FileType.entries.size,
             actualFree.size + actualPremium.size
@@ -62,8 +62,24 @@ class FormatMetadataTest {
     }
 
     @Test
+    fun odtRtfAndDocResolveToDocumentStudioPremium() {
+        val cases = listOf(
+            "notes.odt" to FileType.ODT,
+            "memo.rtf" to FileType.RTF,
+            "legacy.doc" to FileType.DOC,
+            "REPORT.DOC" to FileType.DOC
+        )
+        cases.forEach { (fileName, expectedType) ->
+            val resolved = FileType.fromFileName(fileName)
+            assertEquals("Expected $expectedType for $fileName", expectedType, resolved)
+            assertEquals(FormatCategory.DOCUMENT, resolved.studioCategory)
+            assertEquals(AccessTier.PREMIUM, resolved.accessTier)
+        }
+    }
+
+    @Test
     fun unimplementedFutureFormatsRemainUnknown() {
-        val futureExtensions = listOf("odt", "ods", "odp", "rtf", "doc", "xls", "ppt")
+        val futureExtensions = listOf("ods", "odp", "xls", "ppt")
         futureExtensions.forEach { ext ->
             assertEquals(
                 "Extension .$ext must still resolve to FileType.UNKNOWN",

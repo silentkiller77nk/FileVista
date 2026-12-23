@@ -36,11 +36,24 @@ class FilePreviewRouterTest {
     }
 
     @Test
+    fun routesOdtRtfAndDocExtensionsAndMimeTypes() {
+        assertEquals(PreviewKind.ODT, FilePreviewRouter.route("notes.odt"))
+        assertEquals(PreviewKind.ODT, FilePreviewRouter.route("doc", "application/vnd.oasis.opendocument.text"))
+        assertEquals(PreviewKind.RTF, FilePreviewRouter.route("memo.rtf"))
+        assertEquals(PreviewKind.RTF, FilePreviewRouter.route("memo", "application/rtf"))
+        assertEquals(PreviewKind.RTF, FilePreviewRouter.route("memo", "text/rtf"))
+        assertEquals(PreviewKind.DOC, FilePreviewRouter.route("legacy.doc"))
+        assertEquals(PreviewKind.DOC, FilePreviewRouter.route("legacy", "application/msword"))
+    }
+
+    @Test
     fun treatsUnknownAndNonPreviewableTypesAsUnsupported() {
         assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("archive.zip"))
-        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("legacy.doc"))
         assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("legacy.xls"))
         assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("legacy.ppt"))
+        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("sheet.ods"))
+        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("deck.odp"))
+        assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("binary.bin"))
         assertEquals(PreviewKind.UNSUPPORTED, FilePreviewRouter.route("no-extension"))
     }
 

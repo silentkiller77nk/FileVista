@@ -55,8 +55,11 @@ class MagicBytesSnifferTest {
         assertFalse(validResult.isPasswordProtected)
         assertFalse(validResult.isLikelyCorrupted)
         assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.DOCX, validResult))
+        assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.ODT, validResult))
         assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.XLSX, validResult))
         assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.PPTX, validResult))
+        assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.DOC, validResult))
+        assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.RTF, validResult))
 
         val encryptedZip = validZip.copyOf()
         encryptedZip[6] = 0x01 // general-purpose bit 0
@@ -82,6 +85,9 @@ class MagicBytesSnifferTest {
         assertEquals(SniffedFormat.OLE2_LEGACY_OFFICE, legacyResult.format)
         assertFalse(legacyResult.isPasswordProtected)
         assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.DOCX, legacyResult))
+        assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.DOC, legacyResult))
+        assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.ODT, legacyResult))
+        assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.RTF, legacyResult))
 
         val utf16Encrypted = ole2Header +
             ByteArray(16) +
@@ -128,7 +134,11 @@ class MagicBytesSnifferTest {
     @Test
     fun detectsRtfMarkupTextAndEmpty() {
         val rtf = "{\\rtf1\\ansi Hello}".toByteArray(StandardCharsets.US_ASCII)
-        assertEquals(SniffedFormat.RTF, MagicBytesSniffer.sniff(rtf).format)
+        val rtfResult = MagicBytesSniffer.sniff(rtf)
+        assertEquals(SniffedFormat.RTF, rtfResult.format)
+        assertTrue(MagicBytesSniffer.matchesExpected(PreviewKind.RTF, rtfResult))
+        assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.ODT, rtfResult))
+        assertFalse(MagicBytesSniffer.matchesExpected(PreviewKind.DOC, rtfResult))
 
         val doctypeHtml = "  <!DOCTYPE html><html><body>hi</body></html>"
             .toByteArray(StandardCharsets.UTF_8)
