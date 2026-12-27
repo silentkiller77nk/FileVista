@@ -232,6 +232,46 @@ class LegacyXlsParserTest {
         assertEquals(listOf(listOf("SecondSheet")), parsed.sheets[1].rows)
     }
 
+    @Test
+    fun rejectsNonOle2BinaryGarbageWithNulOrHighControlByteRatio() {
+        val csvWithNul = "col1,col2\nval1,val2\u0000more,data".toByteArray(StandardCharsets.UTF_8)
+        try {
+            LegacyXlsParser.parse(csvWithNul)
+            fail("Expected IOException rejecting NUL-containing binary garbage")
+        } catch (expected: IOException) {
+            assertEquals("Invalid or corrupted XLS file.", expected.message)
+        }
+
+        val highControlBytes = ByteArray(100) { idx ->
+            if (idx < 6) 0x01 else if (idx % 5 == 0) ','.code.toByte() else 'a'.code.toByte()
+        }
+        try {
+            LegacyXlsParser.parse(highControlBytes)
+            fail("Expected IOException rejecting >= 5% control bytes")
+        } catch (expected: IOException) {
+            assertEquals("Invalid or corrupted XLS file.", expected.message)
+        }
+
+        val csvPrefixThenLateNul = ("a,b\n".repeat(1_200) + "\u0000end").toByteArray(StandardCharsets.UTF_8)
+        assertTrue(csvPrefixThenLateNul.size > 4_096)
+        try {
+            LegacyXlsParser.parse(csvPrefixThenLateNul)
+            fail("Expected IOException rejecting late NUL byte beyond 4 KB probe")
+        } catch (expected: IOException) {
+            assertEquals("Invalid or corrupted XLS file.", expected.message)
+        }
+    }
+
+    @Test
+    fun rejectsEmptyInputCleanly() {
+        try {
+            LegacyXlsParser.parse(ByteArray(0))
+            fail("Expected IOException for 0-byte XLS input")
+        } catch (expected: IOException) {
+            assertEquals("This file is empty.", expected.message)
+        }
+    }
+
     private fun buildSyntheticWorkbook(
         includeFilePass: Boolean,
         tamilSstString: String

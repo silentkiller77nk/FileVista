@@ -170,6 +170,55 @@ class Ole2CompoundReaderTest {
         }
     }
 
+    @Test
+    fun rejectsCraftedOverflowHeaderDirectoryAndOffsetBoundsDeterministically() {
+        val base = buildOle2V3(streams = listOf("Workbook" to ByteArray(4_200) { 0x11 }))
+
+        val badFatCount = base.copyOf()
+        writeInt32LE(badFatCount, 44, Int.MAX_VALUE)
+        try {
+            Ole2Container.open(badFatCount)
+            fail("Expected IOException for Int.MAX_VALUE numFatSectors")
+        } catch (expected: IOException) {
+            assertEquals("Invalid or corrupted Office binary file.", expected.message)
+        }
+
+        val badDifatCount = base.copyOf()
+        writeInt32LE(badDifatCount, 72, 0xFFFFFFFF.toInt())
+        try {
+            Ole2Container.open(badDifatCount)
+            fail("Expected IOException for 0xFFFFFFFF numDifatSectors")
+        } catch (expected: IOException) {
+            assertEquals("Invalid or corrupted Office binary file.", expected.message)
+        }
+
+        val badStreamSize = base.copyOf()
+        val firstDirSector = Ole2Container.readInt32LE(badStreamSize, 48)
+        val workbookEntryBase = (firstDirSector + 1) * 512 + 128
+        writeInt32LE(badStreamSize, workbookEntryBase + 120, 0xFFFFFFFF.toInt())
+        val container = Ole2Container.open(badStreamSize)
+        try {
+            container.readStream("Workbook")
+            fail("Expected IOException for 0xFFFFFFFF streamSize")
+        } catch (expected: IOException) {
+            assertEquals("Invalid or corrupted Office binary file.", expected.message)
+        }
+
+        val sample = ByteArray(16)
+        for (attempt in listOf<() -> Any>(
+            { Ole2Container.readUInt16LE(sample, Int.MAX_VALUE) },
+            { Ole2Container.readInt32LE(sample, Int.MAX_VALUE - 2) },
+            { Ole2Container.readInt64LE(sample, Int.MAX_VALUE - 4) }
+        )) {
+            try {
+                attempt()
+                fail("Expected IOException for Int.MAX_VALUE-scale read offset")
+            } catch (expected: IOException) {
+                assertEquals("Invalid or corrupted Office binary file.", expected.message)
+            }
+        }
+    }
+
     companion object {
         private const val SECTOR_SIZE = 512
         private const val MINI_SECTOR_SIZE = 64

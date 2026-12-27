@@ -231,6 +231,45 @@ class LegacyPptParserTest {
         assertFalse(allText.contains("Notes List Should Ignore"))
     }
 
+    @Test
+    fun handlesUint32MaxRecordLengthWithoutWraparoundOrOom() {
+        val craftedAtom = ByteArrayOutputStream().apply {
+            write(uint16LE(0x0000)) // atom
+            write(uint16LE(0x0FA8)) // TextBytesAtom
+            write(int32LE(0xFFFFFFFF.toInt())) // unsigned 4_294_967_295L
+        }.toByteArray()
+        val atomOle2 = Ole2CompoundReaderTest.buildOle2V3(
+            streams = listOf("PowerPoint Document" to padRegular(craftedAtom))
+        )
+        try {
+            LegacyPptParser.parse(atomOle2)
+            fail("Expected clean IOException for 0xFFFFFFFF atom record length")
+        } catch (expected: IOException) {
+            assertTrue(expected.message!!.contains("no readable slides"))
+        }
+
+        val body = atom(0x0FA8, "Clamped Uint32Max".toByteArray(StandardCharsets.ISO_8859_1))
+        val craftedContainer = container(0x03EE, body).also {
+            System.arraycopy(int32LE(0xFFFFFFFF.toInt()), 0, it, 4, 4)
+        }
+        val containerOle2 = Ole2CompoundReaderTest.buildOle2V3(
+            streams = listOf("PowerPoint Document" to padRegular(craftedContainer))
+        )
+        val parsed = LegacyPptParser.parse(containerOle2)
+        assertEquals(1, parsed.slides.size)
+        assertEquals("Clamped Uint32Max", parsed.slides[0].groups[0].text)
+    }
+
+    @Test
+    fun rejectsEmptyInputCleanly() {
+        try {
+            LegacyPptParser.parse(ByteArray(0))
+            fail("Expected IOException for 0-byte PPT input")
+        } catch (expected: IOException) {
+            assertEquals("Invalid or corrupted Office binary file.", expected.message)
+        }
+    }
+
     private fun assertPasswordProtected(bytes: ByteArray, label: String) {
         try {
             LegacyPptParser.parse(bytes)
