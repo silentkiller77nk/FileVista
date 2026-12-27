@@ -104,12 +104,14 @@ object LegacyXlsParser {
         var offset = 0
         var seenRecords = 0
         var firstBof = true
-        while (offset + 4 <= stream.size && seenRecords < MAX_RECORDS) {
+        while (offset.toLong() + 4L <= stream.size.toLong() && seenRecords < MAX_RECORDS) {
             val recId = readUInt16LE(stream, offset)
             val recLen = readUInt16LE(stream, offset + 2)
-            val dataStart = offset + 4
-            val dataEnd = dataStart + recLen
-            if (dataEnd > stream.size) break
+            val dataStartLong = offset.toLong() + 4L
+            val dataEndLong = dataStartLong + recLen.toLong()
+            if (dataEndLong > stream.size.toLong()) break
+            val dataStart = dataStartLong.toInt()
+            val dataEnd = dataEndLong.toInt()
             seenRecords++
 
             if (firstBof) {
@@ -127,12 +129,14 @@ object LegacyXlsParser {
                 REC_SST -> {
                     val chunks = mutableListOf(stream.copyOfRange(dataStart, dataEnd))
                     var nextOffset = dataEnd
-                    while (nextOffset + 4 <= stream.size && seenRecords < MAX_RECORDS) {
+                    while (nextOffset.toLong() + 4L <= stream.size.toLong() && seenRecords < MAX_RECORDS) {
                         val nextId = readUInt16LE(stream, nextOffset)
                         val nextLen = readUInt16LE(stream, nextOffset + 2)
-                        val contStart = nextOffset + 4
-                        val contEnd = contStart + nextLen
-                        if (nextId != REC_CONTINUE || contEnd > stream.size) break
+                        val contStartLong = nextOffset.toLong() + 4L
+                        val contEndLong = contStartLong + nextLen.toLong()
+                        if (nextId != REC_CONTINUE || contEndLong > stream.size.toLong()) break
+                        val contStart = contStartLong.toInt()
+                        val contEnd = contEndLong.toInt()
                         chunks.add(stream.copyOfRange(contStart, contEnd))
                         nextOffset = contEnd
                         seenRecords++
@@ -165,7 +169,7 @@ object LegacyXlsParser {
             boundSheets.take(effectiveMaxSheets).mapIndexed { index, ref ->
                 val name = ref.name.ifBlank { "Sheet ${index + 1}" }
                 val sheetStart = if (ref.position in 0 until stream.size) ref.position else -1
-                if (sheetStart > 0 && sheetStart + 4 <= stream.size && isBofRecord(readUInt16LE(stream, sheetStart))) {
+                if (sheetStart > 0 && sheetStart.toLong() + 4L <= stream.size.toLong() && isBofRecord(readUInt16LE(stream, sheetStart))) {
                     parseWorksheetSubstream(
                         stream = stream,
                         startOffset = sheetStart,
@@ -235,10 +239,11 @@ object LegacyXlsParser {
         val result = mutableListOf<PreviewContent.XlsxSheet>()
         var offset = 0
         var seen = 0
-        while (offset + 4 <= stream.size && seen < MAX_RECORDS && result.size < maxSheets) {
+        while (offset.toLong() + 4L <= stream.size.toLong() && seen < MAX_RECORDS && result.size < maxSheets) {
             val recId = readUInt16LE(stream, offset)
             val recLen = readUInt16LE(stream, offset + 2)
-            if (offset + 4 + recLen > stream.size) break
+            val nextOffsetLong = offset.toLong() + 4L + recLen.toLong()
+            if (nextOffsetLong > stream.size.toLong()) break
             seen++
             if (isBofRecord(recId) && recLen >= 4) {
                 val substreamType = readUInt16LE(stream, offset + 6)
@@ -256,7 +261,7 @@ object LegacyXlsParser {
                     )
                 }
             }
-            offset += 4 + recLen
+            offset = nextOffsetLong.toInt()
         }
         return result
     }
@@ -296,12 +301,14 @@ object LegacyXlsParser {
         var offset = startOffset
         var seen = 0
         var inside = false
-        while (offset + 4 <= stream.size && seen < MAX_RECORDS) {
+        while (offset.toLong() + 4L <= stream.size.toLong() && seen < MAX_RECORDS) {
             val recId = readUInt16LE(stream, offset)
             val recLen = readUInt16LE(stream, offset + 2)
-            val dataStart = offset + 4
-            val dataEnd = dataStart + recLen
-            if (dataEnd > stream.size) break
+            val dataStartLong = offset.toLong() + 4L
+            val dataEndLong = dataStartLong + recLen.toLong()
+            if (dataEndLong > stream.size.toLong()) break
+            val dataStart = dataStartLong.toInt()
+            val dataEnd = dataEndLong.toInt()
             seen++
 
             if (!inside) {
@@ -349,7 +356,7 @@ object LegacyXlsParser {
                     val lastCol = readUInt16LE(stream, dataEnd - 2)
                     var cursor = dataStart + 4
                     var col = firstCol
-                    while (col <= lastCol && cursor + 6 <= dataEnd - 2) {
+                    while (col <= lastCol && cursor.toLong() + 6L <= dataEnd.toLong() - 2L) {
                         val rk = readInt32LE(stream, cursor + 2)
                         putCell(row, col, formatNumber(decodeRk(rk)))
                         cursor += 6
@@ -434,9 +441,11 @@ object LegacyXlsParser {
         val charCount = stream[dataStart + 6].toInt() and 0xFF
         val flags = stream[dataStart + 7].toInt() and 0xFF
         val isUtf16 = (flags and 0x01) != 0
-        val nameStart = dataStart + 8
-        val byteLen = if (isUtf16) charCount * 2 else charCount
-        if (nameStart + byteLen > dataStart + recLen) return null
+        val nameStartLong = dataStart.toLong() + 8L
+        val byteLenLong = if (isUtf16) charCount.toLong() * 2L else charCount.toLong()
+        if (nameStartLong + byteLenLong > dataStart.toLong() + recLen.toLong()) return null
+        val nameStart = nameStartLong.toInt()
+        val byteLen = byteLenLong.toInt()
         val name = if (isUtf16) {
             String(stream, nameStart, byteLen, StandardCharsets.UTF_16LE)
         } else {
@@ -569,14 +578,14 @@ object LegacyXlsParser {
     }
 
     private fun readBiffString(bytes: ByteArray, start: Int, end: Int, maxChars: Int): String {
-        if (start + 3 > end) return ""
+        if (start < 0 || start.toLong() + 3L > end.toLong() || end > bytes.size) return ""
         val charCount = readUInt16LE(bytes, start)
         val flags = bytes[start + 2].toInt() and 0xFF
         val isUtf16 = (flags and 0x01) != 0
         val strStart = start + 3
         val cappedChars = charCount.coerceAtMost(maxChars)
-        val byteLen = if (isUtf16) cappedChars * 2 else cappedChars
-        val safeLen = byteLen.coerceAtMost((end - strStart).coerceAtLeast(0))
+        val byteLenLong = if (isUtf16) cappedChars.toLong() * 2L else cappedChars.toLong()
+        val safeLen = byteLenLong.coerceAtMost((end.toLong() - strStart.toLong()).coerceAtLeast(0L)).toInt()
         val alignedLen = if (isUtf16) safeLen - (safeLen % 2) else safeLen
         if (alignedLen <= 0) return ""
         return if (isUtf16) {
@@ -618,17 +627,23 @@ object LegacyXlsParser {
         else -> "#ERR"
     }
 
-    private fun readUInt16LE(bytes: ByteArray, offset: Int): Int =
-        (bytes[offset].toInt() and 0xFF) or ((bytes[offset + 1].toInt() and 0xFF) shl 8)
+    private fun readUInt16LE(bytes: ByteArray, offset: Int): Int {
+        if (offset < 0 || offset.toLong() + 2L > bytes.size.toLong()) throw IOException(INVALID_MESSAGE)
+        return (bytes[offset].toInt() and 0xFF) or ((bytes[offset + 1].toInt() and 0xFF) shl 8)
+    }
 
-    private fun readInt32LE(bytes: ByteArray, offset: Int): Int =
-        (bytes[offset].toInt() and 0xFF) or
+    private fun readInt32LE(bytes: ByteArray, offset: Int): Int {
+        if (offset < 0 || offset.toLong() + 4L > bytes.size.toLong()) throw IOException(INVALID_MESSAGE)
+        return (bytes[offset].toInt() and 0xFF) or
             ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
             ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
             ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+    }
 
-    private fun readDoubleLE(bytes: ByteArray, offset: Int): Double =
-        ByteBuffer.wrap(bytes, offset, 8).order(ByteOrder.LITTLE_ENDIAN).double
+    private fun readDoubleLE(bytes: ByteArray, offset: Int): Double {
+        if (offset < 0 || offset.toLong() + 8L > bytes.size.toLong()) throw IOException(INVALID_MESSAGE)
+        return ByteBuffer.wrap(bytes, offset, 8).order(ByteOrder.LITTLE_ENDIAN).double
+    }
 
     private fun parseNonOle2Fallback(
         bytes: ByteArray,
@@ -639,6 +654,10 @@ object LegacyXlsParser {
     ): PreviewContent.Xlsx {
         if (bytes.isEmpty()) {
             throw IOException("This file is empty.")
+        }
+        // Reject binary garbage (NUL bytes or high control-byte ratio) before any text/CSV fallback.
+        if (containsBinaryGarbage(bytes)) {
+            throw IOException(INVALID_MESSAGE)
         }
         val effectiveMaxSheets = maxSheets.coerceAtLeast(1)
         val effectiveMaxRows = maxRows.coerceAtLeast(1)
@@ -683,7 +702,7 @@ object LegacyXlsParser {
             }
         }
 
-        throw IOException("Invalid or corrupted Office binary file.")
+        throw IOException(INVALID_MESSAGE)
     }
 
     private fun parseSpreadsheetMlXml(
@@ -962,6 +981,17 @@ object LegacyXlsParser {
             .replace(Regex("\\s+"), " ")
             .trim()
             .let { if (it.length > maxChars) it.substring(0, maxChars) else it }
+    }
+
+    private fun containsBinaryGarbage(bytes: ByteArray): Boolean {
+        if (bytes.isEmpty()) return false
+        var controlCount = 0
+        for (rawByte in bytes) {
+            val b = rawByte.toInt() and 0xFF
+            if (b == 0) return true
+            if (b < 0x09 || b in 0x0E..0x1F) controlCount++
+        }
+        return controlCount.toLong() * 20L >= bytes.size.toLong()
     }
 
     private fun isProbablyDelimitedText(bytes: ByteArray): Boolean {

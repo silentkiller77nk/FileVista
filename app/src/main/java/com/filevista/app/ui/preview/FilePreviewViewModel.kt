@@ -14,7 +14,6 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,10 +75,7 @@ class FilePreviewViewModel(
 
     private var loadJob: Job? = null
     private var prefetchJob: Job? = null
-    private var recycleJob: Job? = null
     private var lastFailedPdfPage: Int? = null
-    private var activePdfBitmap: Bitmap? = null
-    private var pendingRecycleBitmap: Bitmap? = null
     private var cachedPdfPageCount: Int = 0
     private var cachedPdfUri: String? = null
     private val cachedByIndex = HashMap<Int, Bitmap>()
@@ -90,13 +86,9 @@ class FilePreviewViewModel(
             if (cachedByIndex[key] === evicted) {
                 cachedByIndex.remove(key)
             }
-            if (
-                evicted !== activePdfBitmap &&
-                evicted !== pendingRecycleBitmap &&
-                cachedByIndex.values.none { it === evicted }
-            ) {
-                safeRecycle(evicted)
-            }
+            // WHY: Never call bitmap.recycle() synchronously on LRU eviction because Compose
+            // may still draw the evicted reference during the current frame or transition.
+            // On Android 8+ (minSdk = 26), GC reclaims native pixel memory once unreferenced.
         }
     )
 
@@ -128,10 +120,7 @@ class FilePreviewViewModel(
                     cachedPdfUri = targetFile.uriString
                     cachedPdfPageCount = content.pageCount
                     cachePdfPage(content.pageIndex, content.bitmap)
-                    trackPdfBitmap(content.bitmap)
                     schedulePdfPrefetch(targetFile, content.pageIndex + 1, content.pageCount)
-                } else {
-                    trackPdfBitmap(null)
                 }
                 _state.value = PreviewUiState.Ready(content)
             } catch (error: CancellationException) {
@@ -162,7 +151,6 @@ class FilePreviewViewModel(
         if (cached != null) {
             loadJob?.cancel()
             lastFailedPdfPage = null
-            trackPdfBitmap(cached)
             _state.value = PreviewUiState.Ready(
                 PreviewContent.Pdf(cached, requestedPage, current.pageCount)
             )
@@ -181,7 +169,6 @@ class FilePreviewViewModel(
                 cachedPdfUri = targetFile.uriString
                 cachedPdfPageCount = page.pageCount
                 cachePdfPage(page.pageIndex, page.bitmap)
-                trackPdfBitmap(page.bitmap)
                 _state.value = PreviewUiState.Ready(page)
                 schedulePdfPrefetch(targetFile, page.pageIndex + 1, page.pageCount)
             } catch (error: CancellationException) {
@@ -215,7 +202,6 @@ class FilePreviewViewModel(
                 cachedPdfUri = targetFile.uriString
                 cachedPdfPageCount = page.pageCount
                 cachePdfPage(page.pageIndex, page.bitmap)
-                trackPdfBitmap(page.bitmap)
                 _state.value = PreviewUiState.Ready(page)
                 schedulePdfPrefetch(targetFile, page.pageIndex + 1, page.pageCount)
             } catch (error: CancellationException) {
@@ -241,33 +227,13 @@ class FilePreviewViewModel(
                 current.mimeType.isNullOrBlank()
             if (needsMetadata && refreshMetadata != null) {
                 val refreshed = refreshMetadata.invoke(current)
-                    ?: throw SecurityException("File is no longer accessible.")
+                    ?: throw SecurityException(FilePreviewRepository.SAF_EXPIRED_MESSAGE)
                 _currentFile.value = refreshed
                 refreshed
             } else {
                 current
             }
         }
-    }
-
-    private fun trackPdfBitmap(newBitmap: Bitmap?) {
-        val oldActive = activePdfBitmap
-        if (oldActive != null && oldActive !== newBitmap && !isCachedBitmap(oldActive)) {
-            pendingRecycleBitmap?.let { stale ->
-                if (stale !== newBitmap && !isCachedBitmap(stale)) safeRecycle(stale)
-            }
-            pendingRecycleBitmap = oldActive
-            recycleJob?.cancel()
-            recycleJob = viewModelScope.launch {
-                delay(BITMAP_RECYCLE_DELAY_MS)
-                val toRecycle = pendingRecycleBitmap
-                if (toRecycle != null && toRecycle !== activePdfBitmap && !isCachedBitmap(toRecycle)) {
-                    pendingRecycleBitmap = null
-                    safeRecycle(toRecycle)
-                }
-            }
-        }
-        activePdfBitmap = newBitmap
     }
 
     private fun cachePdfPage(pageIndex: Int, bitmap: Bitmap) {
@@ -290,8 +256,6 @@ class FilePreviewViewModel(
                 }
                 if (cachedPdfUri == file.uriString && prefetched.pageCount == cachedPdfPageCount) {
                     cachePdfPage(prefetched.pageIndex, prefetched.bitmap)
-                } else if (prefetched.bitmap !== activePdfBitmap) {
-                    safeRecycle(prefetched.bitmap)
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -300,8 +264,6 @@ class FilePreviewViewModel(
             }
         }
     }
-
-    private fun isCachedBitmap(bitmap: Bitmap): Boolean = cachedByIndex.values.any { it === bitmap }
 
     private fun clearPdfPageCache() {
         cachedPdfUri = null
@@ -323,16 +285,6 @@ class FilePreviewViewModel(
         false
     }
 
-    private fun safeRecycle(bitmap: Bitmap) {
-        try {
-            if (!bitmap.isRecycled) {
-                bitmap.recycle()
-            }
-        } catch (_: RuntimeException) {
-            // Ignore unmocked android.graphics.Bitmap calls in JVM unit tests.
-        }
-    }
-
     /**
      * Phase 6B-2 (S2-B): true when the file resolves to the unsupported preview
      * route, i.e. the repository can only ever fail with "cannot be previewed".
@@ -344,9 +296,9 @@ class FilePreviewViewModel(
     }
 
     private fun classifyLoadError(error: Throwable): PreviewErrorKind {
-        if (isUnsupportedPreviewTarget()) return PreviewErrorKind.UNSUPPORTED
         val message = error.message.orEmpty()
         if (isPasswordProtectedMessage(message)) return PreviewErrorKind.PASSWORD_PROTECTED
+        if (error is SecurityException) return PreviewErrorKind.GENERIC
         if (error is IOException && message.contains("cannot be previewed", ignoreCase = true)) {
             return PreviewErrorKind.UNSUPPORTED
         }
@@ -354,6 +306,7 @@ class FilePreviewViewModel(
         if (error is IOException && isCorruptedMessage(message)) {
             return PreviewErrorKind.CORRUPTED
         }
+        if (isUnsupportedPreviewTarget()) return PreviewErrorKind.UNSUPPORTED
         return PreviewErrorKind.GENERIC
     }
 
@@ -401,7 +354,8 @@ class FilePreviewViewModel(
     private fun mapLoadError(error: Throwable, kind: PreviewErrorKind): String = when {
         kind == PreviewErrorKind.PASSWORD_PROTECTED ->
             "This file is password-protected and cannot be opened."
-        error is SecurityException -> "Access to this file was denied. Select it again to restore access."
+        error is SecurityException -> error.message?.takeIf { it.isNotBlank() }
+            ?: FilePreviewRepository.SAF_EXPIRED_MESSAGE
         error is IOException -> error.message ?: "This file could not be previewed."
         error is IllegalArgumentException -> "This file is corrupted or uses an unsupported format."
         error is IllegalStateException -> "This file could not be rendered."
@@ -413,7 +367,8 @@ class FilePreviewViewModel(
     private fun mapPdfError(error: Throwable, kind: PreviewErrorKind): String = when {
         kind == PreviewErrorKind.PASSWORD_PROTECTED ->
             "This PDF is password-protected and cannot be rendered."
-        error is SecurityException -> "Access to this PDF was denied."
+        error is SecurityException -> error.message?.takeIf { it.isNotBlank() }
+            ?: FilePreviewRepository.SAF_EXPIRED_MESSAGE
         error is IOException -> error.message ?: "This PDF page could not be rendered."
         error is IllegalArgumentException -> "This PDF page is corrupted or unavailable."
         error is IllegalStateException -> "This PDF page could not be rendered."
@@ -425,18 +380,11 @@ class FilePreviewViewModel(
     override fun onCleared() {
         loadJob?.cancel()
         prefetchJob?.cancel()
-        recycleJob?.cancel()
-        pendingRecycleBitmap?.let(::safeRecycle)
-        pendingRecycleBitmap = null
-        val active = activePdfBitmap
-        activePdfBitmap = null
         clearPdfPageCache()
-        active?.let(::safeRecycle)
         closeResources()
     }
 
     private companion object {
-        const val BITMAP_RECYCLE_DELAY_MS = 300L
         const val PDF_PAGE_CACHE_MAX_BYTES = 28 * 1024 * 1024
 
         /**

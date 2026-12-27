@@ -7,7 +7,6 @@ import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
 import android.net.Uri
 import android.os.Build
-import android.webkit.WebView
 import android.widget.ImageView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -34,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -75,6 +75,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -647,12 +648,49 @@ private fun SandboxedSvgView(
     rotationDegrees: Int,
     modifier: Modifier = Modifier
 ) {
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    val context = LocalContext.current
+    val webView = remember(context) {
+        VectorSvgSandbox.createHardenedWebView(context)
+    }
 
-    DisposableEffect(Unit) {
+    if (webView == null) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 2.dp
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Text(
+                        text = "WebView is temporarily unavailable on this device",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    DisposableEffect(webView) {
         onDispose {
-            webViewRef?.destroy()
-            webViewRef = null
+            webView.destroy()
         }
     }
 
@@ -660,24 +698,15 @@ private fun SandboxedSvgView(
         modifier = modifier.graphicsLayer {
             rotationZ = rotationDegrees.toFloat()
         },
-        factory = { context ->
-            WebView(context).apply {
-                VectorSvgSandbox.configureHardenedWebView(this)
-                VectorSvgSandbox.loadSandboxedHtml(this, sanitizedHtml)
-                tag = sanitizedHtml
-                webViewRef = this
-            }
+        factory = {
+            VectorSvgSandbox.loadSandboxedHtml(webView, sanitizedHtml)
+            webView.tag = sanitizedHtml
+            webView
         },
-        update = { webView ->
-            if (webView.tag != sanitizedHtml) {
-                VectorSvgSandbox.loadSandboxedHtml(webView, sanitizedHtml)
-                webView.tag = sanitizedHtml
-            }
-        },
-        onRelease = { webView ->
-            webView.destroy()
-            if (webViewRef === webView) {
-                webViewRef = null
+        update = { view ->
+            if (view.tag != sanitizedHtml) {
+                VectorSvgSandbox.loadSandboxedHtml(view, sanitizedHtml)
+                view.tag = sanitizedHtml
             }
         }
     )

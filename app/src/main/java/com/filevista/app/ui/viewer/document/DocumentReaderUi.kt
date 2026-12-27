@@ -114,7 +114,13 @@ import com.filevista.app.ui.theme.ReadingPalette
 import com.filevista.app.ui.theme.ReadingTheme
 import com.filevista.app.ui.theme.toPalette
 import com.filevista.app.ui.viewer.FloatingPillBar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val SEARCH_DEBOUNCE_MS = 150L
+private const val MAX_DISPLAY_LINE_CHARS = 10_000
 
 private val MATCH_HIGHLIGHT_COLOR = Color(0xFFFDE68A)
 private val ACTIVE_MATCH_HIGHLIGHT_COLOR = Color(0xFFF59E0B)
@@ -163,6 +169,7 @@ fun RichDocumentReaderUi(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var activeMatchIndex by rememberSaveable { mutableIntStateOf(0) }
     var showOutlineSheet by rememberSaveable { mutableStateOf(false) }
+    var previewScopeDismissed by rememberSaveable { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -170,18 +177,22 @@ fun RichDocumentReaderUi(
     val outlineItems = remember(content.blocks) {
         DocumentNavigationHelper.extractOutline(content)
     }
-    val matches = remember(content.blocks, searchQuery) {
-        if (searchOpen && searchQuery.isNotBlank()) {
+    var matches by remember(content.blocks) { mutableStateOf<List<DocumentSearchMatch>>(emptyList()) }
+    LaunchedEffect(content.blocks, searchQuery, searchOpen) {
+        if (!searchOpen || searchQuery.isBlank()) {
+            matches = emptyList()
+            return@LaunchedEffect
+        }
+        delay(SEARCH_DEBOUNCE_MS)
+        matches = withContext(Dispatchers.Default) {
             DocumentNavigationHelper.searchDocument(content.blocks, searchQuery)
-        } else {
-            emptyList()
         }
     }
     val matchesByBlock = remember(matches) {
         matches.withIndex().groupBy(keySelector = { it.value.blockIndex }, valueTransform = { it })
     }
 
-    LaunchedEffect(searchQuery, matches.size) {
+    LaunchedEffect(searchQuery) {
         activeMatchIndex = 0
     }
     LaunchedEffect(activeMatchIndex, matches) {
@@ -223,6 +234,14 @@ fun RichDocumentReaderUi(
                         searchQuery = ""
                         onCloseSearch()
                     }
+                )
+            }
+
+            if (!previewScopeDismissed) {
+                OfflinePreviewScopeChip(
+                    label = "Offline text & table preview",
+                    palette = palette,
+                    onDismiss = { previewScopeDismissed = true }
                 )
             }
 
@@ -378,6 +397,7 @@ fun TextDocumentReaderUi(
     val scope = rememberCoroutineScope()
 
     val lines = remember(content.value) { content.value.split('\n').map { it.trimEnd('\r') } }
+    val hasLongLines = remember(lines) { lines.any { it.length > MAX_DISPLAY_LINE_CHARS } }
     val outlineItems = remember(content.value, isMarkdown) {
         if (isMarkdown) {
             DocumentNavigationHelper.extractMarkdownOutline(content.value)
@@ -385,18 +405,22 @@ fun TextDocumentReaderUi(
             emptyList()
         }
     }
-    val matches = remember(lines, searchQuery, searchOpen) {
-        if (searchOpen && searchQuery.isNotBlank()) {
+    var matches by remember(lines) { mutableStateOf<List<DocumentSearchMatch>>(emptyList()) }
+    LaunchedEffect(lines, searchQuery, searchOpen) {
+        if (!searchOpen || searchQuery.isBlank()) {
+            matches = emptyList()
+            return@LaunchedEffect
+        }
+        delay(SEARCH_DEBOUNCE_MS)
+        matches = withContext(Dispatchers.Default) {
             DocumentNavigationHelper.searchPlainText(lines, searchQuery)
-        } else {
-            emptyList()
         }
     }
     val matchesByLine = remember(matches) {
         matches.withIndex().groupBy(keySelector = { it.value.blockIndex }, valueTransform = { it })
     }
 
-    LaunchedEffect(searchQuery, matches.size) {
+    LaunchedEffect(searchQuery) {
         activeMatchIndex = 0
     }
     LaunchedEffect(activeMatchIndex, matches) {
@@ -450,6 +474,14 @@ fun TextDocumentReaderUi(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
             }
+            if (hasLongLines) {
+                Text(
+                    text = "Long lines (>10,000 chars) are truncated for fast offline preview.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.secondaryText,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
 
             Box(
                 modifier = Modifier
@@ -485,31 +517,42 @@ fun TextDocumentReaderUi(
                                 verticalArrangement = Arrangement.spacedBy(if (isMarkdown) 6.dp else 2.dp)
                             ) {
                                 itemsIndexed(lines) { index, line ->
-                                    val lineMatches = matchesByLine[index].orEmpty()
-                                    if (isMarkdown) {
-                                        MarkdownPaperLine(
-                                            line = line,
-                                            inCodeFence = lineStates.getOrNull(index) ?: false,
-                                            palette = palette,
-                                            fontSizeSp = fontSizeSp,
-                                            fontFamily = fontFamily,
-                                            lineMatches = lineMatches,
-                                            activeMatchGlobalIndex = activeMatchIndex
-                                        )
-                                    } else {
+                                    if (line.length > MAX_DISPLAY_LINE_CHARS) {
                                         Text(
-                                            text = highlightMatches(
-                                                text = line.ifEmpty { " " },
-                                                matches = lineMatches,
-                                                activeGlobalIndex = activeMatchIndex,
-                                                baseTextColor = palette.text
-                                            ),
+                                            text = "${line.substring(0, MAX_DISPLAY_LINE_CHARS)}…",
                                             fontSize = fontSizeSp.sp,
                                             lineHeight = (fontSizeSp * 1.48f).sp,
                                             fontFamily = fontFamily,
                                             color = palette.text,
                                             modifier = Modifier.fillMaxWidth()
                                         )
+                                    } else {
+                                        val lineMatches = matchesByLine[index].orEmpty()
+                                        if (isMarkdown) {
+                                            MarkdownPaperLine(
+                                                line = line,
+                                                inCodeFence = lineStates.getOrNull(index) ?: false,
+                                                palette = palette,
+                                                fontSizeSp = fontSizeSp,
+                                                fontFamily = fontFamily,
+                                                lineMatches = lineMatches,
+                                                activeMatchGlobalIndex = activeMatchIndex
+                                            )
+                                        } else {
+                                            Text(
+                                                text = highlightMatches(
+                                                    text = line.ifEmpty { " " },
+                                                    matches = lineMatches,
+                                                    activeGlobalIndex = activeMatchIndex,
+                                                    baseTextColor = palette.text
+                                                ),
+                                                fontSize = fontSizeSp.sp,
+                                                lineHeight = (fontSizeSp * 1.48f).sp,
+                                                fontFamily = fontFamily,
+                                                color = palette.text,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1193,6 +1236,52 @@ private fun highlightMatches(
                 )
                 // Keep unused parameter quiet if future theming uses it.
                 if (baseTextColor == Color.Unspecified) Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfflinePreviewScopeChip(
+    label: String,
+    palette: ReadingPalette,
+    onDismiss: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = palette.paper,
+            border = BorderStroke(1.dp, palette.border)
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.secondaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(22.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Dismiss preview note",
+                        tint = palette.secondaryText,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
             }
         }
     }

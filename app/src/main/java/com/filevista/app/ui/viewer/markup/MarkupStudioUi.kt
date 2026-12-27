@@ -1,6 +1,5 @@
 package com.filevista.app.ui.viewer.markup
 
-import android.webkit.WebView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -97,6 +97,7 @@ fun HtmlStudioUi(
 
     var mode by rememberSaveable(rawHtml.hashCode()) { mutableStateOf(HtmlViewMode.PREVIEW) }
     var noticeDismissed by rememberSaveable(rawHtml.hashCode()) { mutableStateOf(false) }
+    var webViewUnavailable by rememberSaveable(rawHtml.hashCode()) { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -107,7 +108,10 @@ fun HtmlStudioUi(
             leftLabel = "Preview",
             rightLabel = "Source",
             leftSelected = mode == HtmlViewMode.PREVIEW,
-            onSelectLeft = { mode = HtmlViewMode.PREVIEW },
+            onSelectLeft = {
+                webViewUnavailable = false
+                mode = HtmlViewMode.PREVIEW
+            },
             onSelectRight = { mode = HtmlViewMode.SOURCE }
         )
 
@@ -126,11 +130,18 @@ fun HtmlStudioUi(
             }
             SandboxedHtmlWebView(
                 html = wrappedHtml,
+                onWebViewUnavailable = {
+                    webViewUnavailable = true
+                    mode = HtmlViewMode.SOURCE
+                },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             )
         } else {
+            if (webViewUnavailable) {
+                TruncationStrip("WebView is temporarily unavailable on this device — showing Source view.")
+            }
             CodeStudioUi(
                 content = PreviewContent.Text(
                     value = rawHtml,
@@ -480,37 +491,50 @@ private fun XmlWarningBanner(
 @Composable
 private fun SandboxedHtmlWebView(
     html: String,
+    onWebViewUnavailable: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    val context = LocalContext.current
+    val webView = remember(context) {
+        OfflineHtmlSandbox.createHardenedHtmlWebView(context)
+    }
 
-    DisposableEffect(Unit) {
+    if (webView == null) {
+        LaunchedEffect(Unit) {
+            onWebViewUnavailable()
+        }
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "WebView is temporarily unavailable on this device.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+
+    DisposableEffect(webView) {
         onDispose {
-            webViewRef?.destroy()
-            webViewRef = null
+            webView.destroy()
         }
     }
 
     AndroidView(
         modifier = modifier,
-        factory = { context ->
-            WebView(context).apply {
-                OfflineHtmlSandbox.configureHardenedHtmlWebView(this)
-                OfflineHtmlSandbox.loadSandboxedHtml(this, html)
-                tag = html
-                webViewRef = this
-            }
+        factory = {
+            OfflineHtmlSandbox.loadSandboxedHtml(webView, html)
+            webView.tag = html
+            webView
         },
-        update = { webView ->
-            if (webView.tag != html) {
-                OfflineHtmlSandbox.loadSandboxedHtml(webView, html)
-                webView.tag = html
-            }
-        },
-        onRelease = { webView ->
-            webView.destroy()
-            if (webViewRef === webView) {
-                webViewRef = null
+        update = { view ->
+            if (view.tag != html) {
+                OfflineHtmlSandbox.loadSandboxedHtml(view, html)
+                view.tag = html
             }
         }
     )

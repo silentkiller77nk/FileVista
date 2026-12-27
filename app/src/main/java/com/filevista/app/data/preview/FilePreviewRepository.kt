@@ -14,6 +14,7 @@ import com.caverock.androidsvg.SVG
 import com.caverock.androidsvg.SVGParseException
 import com.filevista.app.core.format.MagicBytesSniffer
 import com.filevista.app.core.format.SniffedFormat
+import com.filevista.app.core.io.Ole2Container
 import com.filevista.app.data.SafFileRepository
 import com.filevista.app.data.editor.TextEditorCodec
 import com.filevista.app.data.model.FileItem
@@ -39,6 +40,7 @@ import java.io.InputStream
 import java.nio.charset.CharacterCodingException
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 import kotlin.math.max
 import kotlin.math.min
@@ -110,8 +112,142 @@ class FilePreviewRepository(
             PreviewKind.CODE -> readText(uri, file.fileType.displayName)
             PreviewKind.IMAGE -> readImage(uri, file.name, effectiveMime, file.sizeBytes)
             PreviewKind.SVG -> readSvg(uri, file.sizeBytes)
-            PreviewKind.UNSUPPORTED -> throw IOException("This file type cannot be previewed.")
+            PreviewKind.UNSUPPORTED -> loadWithMagicByteSniff(uri, file)
         }
+    }
+
+    private fun loadWithMagicByteSniff(uri: Uri, file: FileItem): PreviewContent {
+        val header = openInputStreamSafely(uri, "Unable to open this file.").use { stream ->
+            readHeaderBytes(stream, MagicBytesSniffer.MAX_SNIFF_BYTES)
+        }
+        val sniff = MagicBytesSniffer.sniff(header)
+        return when (sniff.format) {
+            SniffedFormat.PDF -> renderPdfPage(uri, 0)
+            SniffedFormat.RTF -> readRtf(uri, file.sizeBytes)
+            SniffedFormat.PNG -> readImage(uri, file.name, "image/png", file.sizeBytes)
+            SniffedFormat.JPEG -> readImage(uri, file.name, "image/jpeg", file.sizeBytes)
+            SniffedFormat.WEBP -> readImage(uri, file.name, "image/webp", file.sizeBytes)
+            SniffedFormat.GIF -> readImage(uri, file.name, "image/gif", file.sizeBytes)
+            SniffedFormat.BMP -> readImage(uri, file.name, "image/bmp", file.sizeBytes)
+            SniffedFormat.SVG -> readSvg(uri, file.sizeBytes)
+            SniffedFormat.HTML -> readHtml(uri)
+            SniffedFormat.XML -> readText(uri, "XML")
+            SniffedFormat.ZIP_CONTAINER -> {
+                val detected = sniffZipPreviewKind(uri, file.sizeBytes)
+                    ?: throw IOException("This file type cannot be previewed.")
+                if (sniff.isPasswordProtected) {
+                    throw IOException("This document is password-protected and cannot be previewed.")
+                }
+                when (detected) {
+                    PreviewKind.DOCX -> readDocx(uri, file.sizeBytes)
+                    PreviewKind.XLSX -> readXlsx(uri, file.sizeBytes)
+                    PreviewKind.PPTX -> readPptx(uri, file.sizeBytes)
+                    PreviewKind.ODT -> readOdt(uri, file.sizeBytes)
+                    PreviewKind.ODS -> readOds(uri, file.sizeBytes)
+                    PreviewKind.ODP -> readOdp(uri, file.sizeBytes)
+                    else -> throw IOException("This file type cannot be previewed.")
+                }
+            }
+            SniffedFormat.OLE2_LEGACY_OFFICE -> loadSniffedOle2(uri, file.sizeBytes)
+            SniffedFormat.TEXT_OR_UNKNOWN,
+            SniffedFormat.EMPTY -> throw IOException("This file type cannot be previewed.")
+        }
+    }
+
+    private fun loadSniffedOle2(uri: Uri, sizeBytes: Long): PreviewContent {
+        ensureOoxmlSizeLimit(sizeBytes)
+        val bounded = readOfficeBytes(uri, "Unable to open this Office document.")
+        val container = Ole2Container.open(bounded)
+        if (container.isEncryptedOoxmlPackage()) {
+            throw IOException("This document is password-protected and cannot be previewed.")
+        }
+        return when {
+            container.hasStream("WordDocument") -> LegacyDocParser.parse(bounded)
+            container.hasStream("Workbook") || container.hasStream("Book") -> LegacyXlsParser.parse(bounded)
+            container.hasStream("PowerPoint Document") || container.listStreamNames().any { name ->
+                name.replace("\u0000", "").trim().equals("PowerPoint Document", ignoreCase = true)
+            } -> LegacyPptParser.parse(bounded)
+            else -> throw IOException("This file type cannot be previewed.")
+        }
+    }
+
+    private fun sniffZipPreviewKind(uri: Uri, sizeBytes: Long): PreviewKind? {
+        ensureOoxmlSizeLimit(sizeBytes)
+        return try {
+            val raw = openInputStreamSafely(uri, "Unable to open this file.")
+            SizeLimitedInputStream(
+                input = raw,
+                maxBytes = MAX_OOXML_FILE_BYTES,
+                errorMessage = OOXML_SIZE_LIMIT_MESSAGE
+            ).use { limited ->
+                ZipInputStream(limited).use { zip ->
+                    var seen = 0
+                    var hasWordDir = false
+                    var hasXlDir = false
+                    var hasPptDir = false
+                    var contentXmlHead: String? = null
+                    while (seen < MAX_SNIFF_ZIP_ENTRIES) {
+                        val entry = zip.nextEntry ?: break
+                        seen++
+                        if (entry.compressedSize > 0L &&
+                            entry.size > 128L * 1024L &&
+                            entry.size / entry.compressedSize > OoxmlSupport.DEFAULT_MAX_COMPRESSION_RATIO
+                        ) {
+                            return null
+                        }
+                        val name = entry.name.trimStart('/')
+                        when {
+                            name == "word/document.xml" -> return PreviewKind.DOCX
+                            name == "xl/workbook.xml" -> return PreviewKind.XLSX
+                            name == "ppt/presentation.xml" -> return PreviewKind.PPTX
+                            name == "mimetype" -> {
+                                val mimeBytes = readHeaderBytes(zip, 128)
+                                val mime = String(mimeBytes, Charsets.US_ASCII).trim().lowercase(Locale.ROOT)
+                                when {
+                                    mime.contains("vnd.oasis.opendocument.text") -> return PreviewKind.ODT
+                                    mime.contains("vnd.oasis.opendocument.spreadsheet") -> return PreviewKind.ODS
+                                    mime.contains("vnd.oasis.opendocument.presentation") -> return PreviewKind.ODP
+                                }
+                            }
+                            name == "content.xml" -> {
+                                val xmlBytes = readHeaderBytes(zip, 4_096)
+                                contentXmlHead = String(xmlBytes, Charsets.UTF_8).lowercase(Locale.ROOT)
+                            }
+                            name.startsWith("word/") -> hasWordDir = true
+                            name.startsWith("xl/") -> hasXlDir = true
+                            name.startsWith("ppt/") -> hasPptDir = true
+                        }
+                        zip.closeEntry()
+                    }
+                    when {
+                        contentXmlHead?.contains("<office:text") == true -> PreviewKind.ODT
+                        contentXmlHead?.contains("<office:spreadsheet") == true -> PreviewKind.ODS
+                        contentXmlHead?.contains("<office:presentation") == true -> PreviewKind.ODP
+                        hasWordDir -> PreviewKind.DOCX
+                        hasXlDir -> PreviewKind.XLSX
+                        hasPptDir -> PreviewKind.PPTX
+                        else -> null
+                    }
+                }
+            }
+        } catch (_: ZipException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private fun readHeaderBytes(input: InputStream, maxBytes: Int): ByteArray {
+        val buffer = ByteArray(maxBytes)
+        var total = 0
+        while (total < maxBytes) {
+            val read = input.read(buffer, total, maxBytes - total)
+            if (read <= 0) break
+            total += read
+        }
+        return if (total == buffer.size) buffer else buffer.copyOf(total)
     }
 
     @Synchronized
@@ -147,15 +283,30 @@ class FilePreviewRepository(
                 renderWidth = max(1, (renderWidth * factor).toInt())
                 renderHeight = max(1, (renderHeight * factor).toInt())
             }
-            val created = Bitmap.createBitmap(
+            val renderBuffer = Bitmap.createBitmap(
                 renderWidth,
                 renderHeight,
                 Bitmap.Config.ARGB_8888
             )
-            bitmap = created
-            created.eraseColor(android.graphics.Color.WHITE)
-            page.render(created, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-            return PreviewContent.Pdf(created, pageIndex, renderer.pageCount)
+            bitmap = renderBuffer
+            renderBuffer.eraseColor(android.graphics.Color.WHITE)
+            page.render(renderBuffer, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            // WHY: PdfRenderer requires ARGB_8888 as its native render target (passing RGB_565
+            // throws IllegalArgumentException: Unsupported pixel format). Converting the opaque
+            // white-backed page to RGB_565 halves retained RAM (~26.2 MB -> ~13.1 MB at the
+            // 6.55 MP cap; ~7.7 MB -> ~3.9 MB for US Letter) so the 28 MB ByteBudgetLruCache
+            // comfortably holds prev + current + next without thrashing on every page turn.
+            val stored = try {
+                renderBuffer.copy(Bitmap.Config.RGB_565, false)
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+            if (stored != null) {
+                bitmap = stored
+                recycleBitmap(renderBuffer)
+                return PreviewContent.Pdf(stored, pageIndex, renderer.pageCount)
+            }
+            return PreviewContent.Pdf(renderBuffer, pageIndex, renderer.pageCount)
         } catch (error: Throwable) {
             recycleBitmap(bitmap)
             throw error
@@ -170,8 +321,7 @@ class FilePreviewRepository(
             return pdfRenderer!!
         }
         closePdf()
-        val descriptor = contentResolver.openFileDescriptor(uri, "r")
-            ?: throw IOException("Unable to open this PDF.")
+        val descriptor = openFileDescriptorSafely(uri, "Unable to open this PDF.")
         try {
             val renderer = PdfRenderer(descriptor)
             pdfUri = uri
@@ -229,8 +379,7 @@ class FilePreviewRepository(
 
     private fun readDocx(uri: Uri, sizeBytes: Long): PreviewContent.Docx {
         ensureOoxmlSizeLimit(sizeBytes)
-        val input = contentResolver.openInputStream(uri)
-            ?: throw IOException("Unable to open this DOCX document.")
+        val input = openInputStreamSafely(uri, "Unable to open this DOCX document.")
         return SizeLimitedInputStream(
             input = input,
             maxBytes = MAX_OOXML_FILE_BYTES,
@@ -240,8 +389,7 @@ class FilePreviewRepository(
 
     private fun readOdt(uri: Uri, sizeBytes: Long): PreviewContent.Docx {
         ensureOoxmlSizeLimit(sizeBytes)
-        val input = contentResolver.openInputStream(uri)
-            ?: throw IOException("Unable to open this ODT document.")
+        val input = openInputStreamSafely(uri, "Unable to open this ODT document.")
         return SizeLimitedInputStream(
             input = input,
             maxBytes = MAX_OOXML_FILE_BYTES,
@@ -253,8 +401,7 @@ class FilePreviewRepository(
         if (sizeBytes > MAX_RTF_FILE_BYTES) {
             throw IOException(RTF_SIZE_LIMIT_MESSAGE)
         }
-        val input = contentResolver.openInputStream(uri)
-            ?: throw IOException("Unable to open this RTF document.")
+        val input = openInputStreamSafely(uri, "Unable to open this RTF document.")
         return SizeLimitedInputStream(
             input = input,
             maxBytes = MAX_RTF_FILE_BYTES,
@@ -286,8 +433,7 @@ class FilePreviewRepository(
 
     private fun readXlsx(uri: Uri, sizeBytes: Long): PreviewContent.Xlsx {
         ensureOoxmlSizeLimit(sizeBytes)
-        val input = contentResolver.openInputStream(uri)
-            ?: throw IOException("Unable to open this XLSX workbook.")
+        val input = openInputStreamSafely(uri, "Unable to open this XLSX workbook.")
         return SizeLimitedInputStream(
             input = input,
             maxBytes = MAX_OOXML_FILE_BYTES,
@@ -297,8 +443,7 @@ class FilePreviewRepository(
 
     private fun readOds(uri: Uri, sizeBytes: Long): PreviewContent.Xlsx {
         ensureOoxmlSizeLimit(sizeBytes)
-        val input = contentResolver.openInputStream(uri)
-            ?: throw IOException("Unable to open this ODS spreadsheet.")
+        val input = openInputStreamSafely(uri, "Unable to open this ODS spreadsheet.")
         return SizeLimitedInputStream(
             input = input,
             maxBytes = MAX_OOXML_FILE_BYTES,
@@ -324,8 +469,7 @@ class FilePreviewRepository(
 
     private fun readPptx(uri: Uri, sizeBytes: Long): PreviewContent.Pptx {
         ensureOoxmlSizeLimit(sizeBytes)
-        val input = contentResolver.openInputStream(uri)
-            ?: throw IOException("Unable to open this PPTX presentation.")
+        val input = openInputStreamSafely(uri, "Unable to open this PPTX presentation.")
         return SizeLimitedInputStream(
             input = input,
             maxBytes = MAX_OOXML_FILE_BYTES,
@@ -335,8 +479,7 @@ class FilePreviewRepository(
 
     private fun readOdp(uri: Uri, sizeBytes: Long): PreviewContent.Pptx {
         ensureOoxmlSizeLimit(sizeBytes)
-        val input = contentResolver.openInputStream(uri)
-            ?: throw IOException("Unable to open this ODP presentation.")
+        val input = openInputStreamSafely(uri, "Unable to open this ODP presentation.")
         return SizeLimitedInputStream(
             input = input,
             maxBytes = MAX_OOXML_FILE_BYTES,
@@ -360,8 +503,7 @@ class FilePreviewRepository(
     }
 
     private fun readOfficeBytes(uri: Uri, openErrorMessage: String): ByteArray {
-        val input = contentResolver.openInputStream(uri)
-            ?: throw IOException(openErrorMessage)
+        val input = openInputStreamSafely(uri, openErrorMessage)
         val bounded = SizeLimitedInputStream(
             input = input,
             maxBytes = MAX_OOXML_FILE_BYTES,
@@ -529,15 +671,13 @@ class FilePreviewRepository(
             .ifBlank { FileType.fromMimeType(normalizedMime).displayName }
 
         val orientation = if (checkExif) {
-            try {
+            runCatching {
                 openSizeLimitedImageStream(uri).use { input ->
                     val exif = ExifInterface(input)
                     exif.rotationDegrees to exif.isFlipped
                 }
-            } catch (_: IOException) {
-                0 to false
-            } catch (_: IllegalArgumentException) {
-                0 to false
+            }.getOrElse { error ->
+                if (error is IOException || error is RuntimeException) 0 to false else throw error
             }
         } else {
             0 to false
@@ -631,13 +771,30 @@ class FilePreviewRepository(
     }
 
     private fun openSizeLimitedImageStream(uri: Uri): InputStream {
-        val raw = contentResolver.openInputStream(uri)
-            ?: throw IOException("Unable to open this file.")
+        val raw = openInputStreamSafely(uri, "Unable to open this file.")
         return SizeLimitedInputStream(
             input = raw,
             maxBytes = MAX_IMAGE_BYTES.toLong(),
             errorMessage = IMAGE_SIZE_LIMIT_MESSAGE
         )
+    }
+
+    private fun openInputStreamSafely(uri: Uri, nullErrorMessage: String): InputStream {
+        val stream = try {
+            contentResolver.openInputStream(uri)
+        } catch (error: SecurityException) {
+            throw SecurityException(SAF_EXPIRED_MESSAGE, error)
+        }
+        return stream ?: throw IOException(nullErrorMessage)
+    }
+
+    private fun openFileDescriptorSafely(uri: Uri, nullErrorMessage: String): ParcelFileDescriptor {
+        val descriptor = try {
+            contentResolver.openFileDescriptor(uri, "r")
+        } catch (error: SecurityException) {
+            throw SecurityException(SAF_EXPIRED_MESSAGE, error)
+        }
+        return descriptor ?: throw IOException(nullErrorMessage)
     }
 
     private fun parseContentUri(uriString: String): Uri {
@@ -770,8 +927,7 @@ class FilePreviewRepository(
     }
 
     private fun readBounded(uri: Uri, limit: Int): BoundedInputReader.Result {
-        val input = contentResolver.openInputStream(uri)
-            ?: throw IOException("Unable to open this file.")
+        val input = openInputStreamSafely(uri, "Unable to open this file.")
         return input.use { stream -> BoundedInputReader.read(stream, limit) }
     }
 
@@ -834,6 +990,8 @@ class FilePreviewRepository(
         private const val MAX_CSV_ROWS = 200
         private const val MAX_CSV_COLUMNS = 24
         private const val MAX_JSON_DEPTH = 64
+        private const val MAX_SNIFF_ZIP_ENTRIES = 200
+        internal const val SAF_EXPIRED_MESSAGE = "File access expired — please reopen the file."
         private const val OOXML_SIZE_LIMIT_MESSAGE = "This document exceeds the 25 MB safe preview size limit."
         private const val RTF_SIZE_LIMIT_MESSAGE = "This RTF document exceeds the 10 MB safe preview size limit."
         private const val IMAGE_SIZE_LIMIT_MESSAGE = "This image exceeds the 32 MB safe preview size limit."

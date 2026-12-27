@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.WrapText
@@ -132,6 +133,46 @@ private fun analyzeLogLines(source: String): LogLineAnalysis {
     )
 }
 
+private const val MAX_EDITOR_LINE_CHARS = 10_000
+
+private sealed interface LineGuardState {
+    data object Checking : LineGuardState
+    data object SafeForEditor : LineGuardState
+    data class Truncated(val lines: List<String>) : LineGuardState
+}
+
+private fun inspectAndTruncateLongLines(source: String): LineGuardState {
+    var lineStart = 0
+    var hasLongLine = false
+    val len = source.length
+    while (lineStart <= len) {
+        val lineEnd = source.indexOf('\n', lineStart).let { if (it < 0) len else it }
+        val contentEnd = if (lineEnd > lineStart && source[lineEnd - 1] == '\r') lineEnd - 1 else lineEnd
+        if (contentEnd - lineStart > MAX_EDITOR_LINE_CHARS) {
+            hasLongLine = true
+            break
+        }
+        if (lineEnd >= len) break
+        lineStart = lineEnd + 1
+    }
+    if (!hasLongLine) return LineGuardState.SafeForEditor
+
+    val lines = ArrayList<String>()
+    lineStart = 0
+    while (lineStart <= len) {
+        val lineEnd = source.indexOf('\n', lineStart).let { if (it < 0) len else it }
+        val contentEnd = if (lineEnd > lineStart && source[lineEnd - 1] == '\r') lineEnd - 1 else lineEnd
+        if (contentEnd - lineStart > MAX_EDITOR_LINE_CHARS) {
+            lines.add("${source.substring(lineStart, lineStart + MAX_EDITOR_LINE_CHARS)}…")
+        } else {
+            lines.add(source.substring(lineStart, contentEnd))
+        }
+        if (lineEnd >= len) break
+        lineStart = lineEnd + 1
+    }
+    return LineGuardState.Truncated(lines)
+}
+
 private data class EditorBoundState(
     val source: String,
     val language: CodeLanguage,
@@ -155,7 +196,7 @@ fun CodeStudioUi(
     val isAppDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     var viewMode by rememberSaveable(codeLanguage) { mutableStateOf(CodeViewMode.CODE) }
-    var logFilter by rememberSaveable(content.value) { mutableStateOf(LogSeverityFilter.ALL) }
+    var logFilter by rememberSaveable(content.value.hashCode()) { mutableStateOf(LogSeverityFilter.ALL) }
     var useDarkCodeTheme by rememberSaveable(isAppDark) { mutableStateOf(isAppDark) }
     var wordWrap by rememberSaveable { mutableStateOf(false) }
     var cursorLine by rememberSaveable { mutableIntStateOf(1) }
@@ -165,19 +206,40 @@ fun CodeStudioUi(
     }
     var copiedPathNotice by remember { mutableStateOf<String?>(null) }
 
-    val logAnalysis = remember(content.value, isLog) {
-        if (isLog) analyzeLogLines(content.value) else null
+    var logAnalysis by remember(content.value, isLog) { mutableStateOf<LogLineAnalysis?>(null) }
+    LaunchedEffect(content.value, isLog) {
+        if (!isLog) {
+            logAnalysis = null
+            return@LaunchedEffect
+        }
+        logAnalysis = withContext(Dispatchers.Default) {
+            analyzeLogLines(content.value)
+        }
     }
-    val displayedSource = remember(content.value, logAnalysis, logFilter) {
-        if (logAnalysis == null || logFilter == LogSeverityFilter.ALL) {
-            content.value
-        } else {
-            val filtered = logAnalysis.lines
+
+    var displayedSource by remember(content.value, isLog) { mutableStateOf(content.value) }
+    LaunchedEffect(content.value, logAnalysis, logFilter, isLog) {
+        val analysis = logAnalysis
+        if (!isLog || analysis == null || logFilter == LogSeverityFilter.ALL) {
+            displayedSource = content.value
+            return@LaunchedEffect
+        }
+        displayedSource = withContext(Dispatchers.Default) {
+            val filtered = analysis.lines
                 .asSequence()
                 .filter { it.first == logFilter }
                 .map { it.second }
                 .joinToString("\n")
             filtered.ifEmpty { "No ${logFilter.name} log lines matched." }
+        }
+    }
+
+    val lineGuardState by produceState<LineGuardState>(
+        initialValue = LineGuardState.Checking,
+        key1 = displayedSource
+    ) {
+        value = withContext(Dispatchers.Default) {
+            inspectAndTruncateLongLines(displayedSource)
         }
     }
 
@@ -216,9 +278,10 @@ fun CodeStudioUi(
             )
         }
 
-        if (isLog && logAnalysis != null) {
+        val currentLogAnalysis = logAnalysis
+        if (isLog && currentLogAnalysis != null) {
             LogSeverityFilterStrip(
-                analysis = logAnalysis,
+                analysis = currentLogAnalysis,
                 selected = logFilter,
                 onSelect = { logFilter = it }
             )
@@ -239,16 +302,33 @@ fun CodeStudioUi(
                     )
                 }
                 else -> {
-                    SoraReadOnlyCodeView(
-                        source = displayedSource,
-                        language = codeLanguage,
-                        darkScheme = useDarkCodeTheme,
-                        wordWrap = wordWrap,
-                        onCursorChanged = { line, col ->
-                            cursorLine = line
-                            cursorCol = col
+                    when (val guard = lineGuardState) {
+                        LineGuardState.Checking -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.align(Alignment.Center),
+                                color = FileVistaTheme.colors.primaryAccent
+                            )
                         }
-                    )
+                        is LineGuardState.Truncated -> {
+                            TruncatedPlainLinesView(
+                                lines = guard.lines,
+                                darkSurface = useDarkCodeTheme,
+                                wordWrap = wordWrap
+                            )
+                        }
+                        LineGuardState.SafeForEditor -> {
+                            SoraReadOnlyCodeView(
+                                source = displayedSource,
+                                language = codeLanguage,
+                                darkScheme = useDarkCodeTheme,
+                                wordWrap = wordWrap,
+                                onCursorChanged = { line, col ->
+                                    cursorLine = line
+                                    cursorCol = col
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -261,7 +341,8 @@ fun CodeStudioUi(
             cursorLine = cursorLine,
             cursorCol = cursorCol,
             formattedSize = formattedSize,
-            showCursor = !(supportsTree && viewMode == CodeViewMode.TREE)
+            showCursor = !(supportsTree && viewMode == CodeViewMode.TREE) &&
+                lineGuardState is LineGuardState.SafeForEditor
         )
     }
 }
@@ -461,6 +542,55 @@ private fun SegmentedTabChip(
             ),
             color = textColor
         )
+    }
+}
+
+@Composable
+private fun TruncatedPlainLinesView(
+    lines: List<String>,
+    darkSurface: Boolean,
+    wordWrap: Boolean
+) {
+    val extendedColors = FileVistaTheme.colors
+    val canvasColor = if (darkSurface) Color(0xFF0D1117) else Color(0xFFFFFFFF)
+    val textColor = if (darkSurface) Color(0xFFE2E8F0) else Color(0xFF1F2328)
+    val mutedColor = if (darkSurface) Color(0xFF94A3B8) else Color(0xFF64748B)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(canvasColor)
+    ) {
+        Text(
+            text = "Minified line (>10,000 chars) detected — showing safe truncated plain view.",
+            style = MaterialTheme.typography.labelSmall,
+            color = mutedColor,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(extendedColors.primaryAccent.copy(alpha = 0.08f))
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        )
+        HorizontalDivider(thickness = 1.dp, color = extendedColors.borderHairline)
+        SelectionContainer(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val horizontalScrollState = rememberScrollState()
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                items(lines.size) { index ->
+                    Text(
+                        text = lines[index],
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = textColor,
+                        softWrap = wordWrap,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .let { if (wordWrap) it else it.horizontalScroll(horizontalScrollState) }
+                    )
+                }
+            }
+        }
     }
 }
 

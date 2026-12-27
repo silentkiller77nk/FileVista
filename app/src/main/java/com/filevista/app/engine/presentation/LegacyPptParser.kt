@@ -105,7 +105,7 @@ object LegacyPptParser {
 
         while (stack.isNotEmpty() && recordsSeen < MAX_RECORDS) {
             val frame = stack.last()
-            if (frame.cursor + 8 > frame.end) {
+            if (frame.cursor < 0 || frame.cursor.toLong() + 8L > frame.end.toLong()) {
                 stack.removeLast()
                 continue
             }
@@ -115,10 +115,11 @@ object LegacyPptParser {
             val recInst = verAndInst ushr 4
             val recType = readUInt16LE(stream, recStart + 2)
             val recLenLong = readUInt32LE(stream, recStart + 4)
-            val dataStart = recStart + 8
-            val dataEndLong = dataStart.toLong() + recLenLong
+            val dataStartLong = recStart.toLong() + 8L
+            val dataEndLong = dataStartLong + recLenLong
+            val dataStart = dataStartLong.toInt()
             val isContainer = recVer == 0x0F
-            val dataEnd = if (dataEndLong < dataStart.toLong() || dataEndLong > frame.end.toLong()) {
+            val dataEnd = if (dataEndLong < dataStartLong || dataEndLong > frame.end.toLong()) {
                 if (isContainer) {
                     // Real-world PPT files saved with incremental edits can slightly overshoot
                     // container length; clamp container bounds to parent end safely.
@@ -293,14 +294,16 @@ object LegacyPptParser {
     }
 
     private fun decodeUtf16Atom(bytes: ByteArray, start: Int, end: Int): String {
-        val len = (end - start).coerceAtLeast(0).coerceAtMost(MAX_SHAPE_CHARS * 2)
+        if (start < 0 || end < start || end > bytes.size) return ""
+        val len = (end.toLong() - start.toLong()).coerceIn(0L, MAX_SHAPE_CHARS.toLong() * 2L).toInt()
         val aligned = len - (len % 2)
         if (aligned <= 0) return ""
         return String(bytes, start, aligned, StandardCharsets.UTF_16LE)
     }
 
     private fun decodeCp1252Atom(bytes: ByteArray, start: Int, end: Int): String {
-        val len = (end - start).coerceAtLeast(0).coerceAtMost(MAX_SHAPE_CHARS)
+        if (start < 0 || end < start || end > bytes.size) return ""
+        val len = (end.toLong() - start.toLong()).coerceIn(0L, MAX_SHAPE_CHARS.toLong()).toInt()
         if (len <= 0) return ""
         val chars = CharArray(len)
         for (i in 0 until len) {
@@ -323,14 +326,18 @@ object LegacyPptParser {
         }
     }
 
-    private fun readUInt16LE(bytes: ByteArray, offset: Int): Int =
-        (bytes[offset].toInt() and 0xFF) or ((bytes[offset + 1].toInt() and 0xFF) shl 8)
+    private fun readUInt16LE(bytes: ByteArray, offset: Int): Int {
+        if (offset < 0 || offset.toLong() + 2L > bytes.size.toLong()) throw IOException(INVALID_MESSAGE)
+        return (bytes[offset].toInt() and 0xFF) or ((bytes[offset + 1].toInt() and 0xFF) shl 8)
+    }
 
-    private fun readInt32LE(bytes: ByteArray, offset: Int): Int =
-        (bytes[offset].toInt() and 0xFF) or
+    private fun readInt32LE(bytes: ByteArray, offset: Int): Int {
+        if (offset < 0 || offset.toLong() + 4L > bytes.size.toLong()) throw IOException(INVALID_MESSAGE)
+        return (bytes[offset].toInt() and 0xFF) or
             ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
             ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
             ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+    }
 
     private fun readUInt32LE(bytes: ByteArray, offset: Int): Long =
         readInt32LE(bytes, offset).toLong() and 0xFFFFFFFFL

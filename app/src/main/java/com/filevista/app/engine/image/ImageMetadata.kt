@@ -106,10 +106,8 @@ fun extractExifMetadata(
             }
         } catch (_: IOException) {
             // Missing or unreadable EXIF metadata is non-fatal.
-        } catch (_: IllegalArgumentException) {
-            // Unsupported stream format for EXIF.
-        } catch (_: SecurityException) {
-            // Provider rejected secondary read.
+        } catch (_: RuntimeException) {
+            // Malformed OEM EXIF headers or rejected secondary reads must not fail image display.
         }
     }
 

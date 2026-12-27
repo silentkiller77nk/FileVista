@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,9 +66,14 @@ import androidx.compose.ui.unit.dp
 import com.filevista.app.R
 import com.filevista.app.data.preview.PreviewContent
 import com.filevista.app.engine.spreadsheet.SpreadsheetHelper
+import com.filevista.app.engine.spreadsheet.SpreadsheetSearchMatch
 import com.filevista.app.ui.TestTags
 import com.filevista.app.ui.theme.FileVistaTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+private const val SEARCH_DEBOUNCE_MS = 150L
 
 private val EMERALD_ACCENT = Color(0xFF10B981)
 private val MATCH_BG = Color(0xFFFDE68A)
@@ -160,6 +167,7 @@ private fun SpreadsheetStudioBody(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var activeMatchIndex by rememberSaveable { mutableIntStateOf(0) }
     var copiedFeedback by remember { mutableStateOf(false) }
+    var showTruncationInfo by rememberSaveable { mutableStateOf(false) }
 
     val safeRow = if (rows.isEmpty()) 0 else selectedRow.coerceIn(0, rows.lastIndex)
     val safeCol = if (columnCount == 0) 0 else selectedCol.coerceIn(0, columnCount - 1)
@@ -169,11 +177,15 @@ private fun SpreadsheetStudioBody(
     val listState = rememberLazyListState()
     val horizontalScrollState = rememberScrollState()
 
-    val matches = remember(rows, searchQuery, searchOpen) {
-        if (searchOpen && searchQuery.isNotBlank()) {
+    var matches by remember(rows) { mutableStateOf<List<SpreadsheetSearchMatch>>(emptyList()) }
+    LaunchedEffect(rows, searchQuery, searchOpen) {
+        if (!searchOpen || searchQuery.isBlank()) {
+            matches = emptyList()
+            return@LaunchedEffect
+        }
+        delay(SEARCH_DEBOUNCE_MS)
+        matches = withContext(Dispatchers.Default) {
             SpreadsheetHelper.searchRows(rows, searchQuery)
-        } else {
-            emptyList()
         }
     }
     val matchLookup = remember(matches) {
@@ -578,19 +590,52 @@ private fun SpreadsheetStudioBody(
                     Spacer(modifier = Modifier.weight(1f))
                 }
 
-                val statusText = buildString {
-                    append("${rows.size} rows × $columnCount cols")
-                    if (activeSheetTruncated || sheetsTruncated) {
-                        append(" · Truncated")
-                    }
-                }
                 Text(
-                    text = statusText,
+                    text = "${rows.size} rows × $columnCount cols",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
+                if (activeSheetTruncated || sheetsTruncated) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = EMERALD_ACCENT.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, EMERALD_ACCENT.copy(alpha = 0.5f)),
+                        modifier = Modifier.clickable { showTruncationInfo = true }
+                    ) {
+                        Text(
+                            text = "Truncated",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = EMERALD_ACCENT,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
         }
+    }
+
+    if (showTruncationInfo) {
+        val message = buildString {
+            if (activeSheetTruncated) {
+                append("Showing first ${rows.size} rows for fast offline viewing.")
+            } else {
+                append("Additional sheets were omitted for fast offline viewing.")
+            }
+            if (activeSheetTruncated && sheetsTruncated) {
+                append("\nAdditional sheets were also omitted to stay within safe offline memory limits.")
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showTruncationInfo = false },
+            title = { Text("Preview limit") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { showTruncationInfo = false }) {
+                    Text("Got it")
+                }
+            }
+        )
     }
 }

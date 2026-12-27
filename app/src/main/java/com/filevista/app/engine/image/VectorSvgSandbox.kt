@@ -1,7 +1,9 @@
 package com.filevista.app.engine.image
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Color
+import android.util.AndroidRuntimeException
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -137,6 +139,22 @@ $sanitizedSvg
     }
 
     /**
+     * Safely constructs a hardened offline SVG [WebView], returning `null` if the system
+     * WebView provider is missing, disabled, or mid-update.
+     */
+    fun createHardenedWebView(context: Context): WebView? {
+        return try {
+            WebView(context).also(::configureHardenedWebView)
+        } catch (_: AndroidRuntimeException) {
+            // Covers MissingWebViewPackageException (subclass of AndroidRuntimeException) on API 26+.
+            null
+        } catch (_: Throwable) {
+            // Covers provider initialization / native library load failures during WebView updates.
+            null
+        }
+    }
+
+    /**
      * Configures a fail-closed, strictly offline [WebView] instance for rendering sanitized SVGs.
      */
     @SuppressLint("SetJavaScriptEnabled")
@@ -158,6 +176,10 @@ $sanitizedSvg
             useWideViewPort = true
         }
         webView.webViewClient = object : WebViewClient() {
+            // WHY: Unconditionally returning true blocks every link/intent launch
+            // (http:, https:, intent:, tel:, mailto:, javascript:) so offline SVGs
+            // cannot navigate away or leak intents outside the sandbox.
+            // minSdk = 26 (>= 24), so only the WebResourceRequest overload is needed.
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
                 request: WebResourceRequest?

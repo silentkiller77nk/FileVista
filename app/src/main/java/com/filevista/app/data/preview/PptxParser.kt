@@ -132,7 +132,7 @@ object PptxParser {
                         ?: attributes.getValue("r:id")
                     val target = relId?.let { rels[it] }
                     if (!target.isNullOrBlank()) {
-                        paths.add(OoxmlSupport.resolveTarget("ppt", target))
+                        resolveSafePptTarget("ppt", target)?.let { paths.add(it) }
                     }
                 }
             }
@@ -267,11 +267,42 @@ object PptxParser {
         val relsBytes = slideRelsEntries[relsPath] ?: return null
         val relsMap = runCatching { OoxmlSupport.parseRelationships(relsBytes) }.getOrNull() ?: return null
         val notesPath = relsMap.values
-            .map { OoxmlSupport.resolveTarget("ppt/slides", it) }
-            .firstOrNull { it in notesEntries }
+            .mapNotNull { resolveSafePptTarget("ppt/slides", it) }
+            .firstOrNull { it.startsWith("ppt/notesSlides/") && it in notesEntries }
             ?: return null
         val notesBytes = notesEntries[notesPath] ?: return null
         return runCatching { parseNotesSlide(notesBytes) }.getOrNull()
+    }
+
+    /**
+     * Resolves an OOXML relationship target strictly within `ppt/`, rejecting any `..` traversal
+     * that escapes above `ppt/` or leaves a remaining `..` segment.
+     */
+    internal fun resolveSafePptTarget(baseDir: String, rawTarget: String): String? {
+        val normalizedInput = rawTarget.replace('\\', '/').trim()
+        if (normalizedInput.isEmpty()) return null
+        val combined = if (normalizedInput.startsWith("/")) {
+            normalizedInput.trimStart('/')
+        } else {
+            "${baseDir.trimEnd('/')}/$normalizedInput"
+        }
+        val parts = ArrayList<String>()
+        for (segment in combined.split('/')) {
+            when (segment) {
+                "", "." -> Unit
+                ".." -> {
+                    // Reject any traversal climbing past the archive root or out of ppt/.
+                    if (parts.isEmpty() || (parts.size == 1 && parts[0] == "ppt")) {
+                        return null
+                    }
+                    parts.removeAt(parts.lastIndex)
+                }
+                else -> parts.add(segment)
+            }
+        }
+        if (parts.isEmpty() || parts.any { it == ".." }) return null
+        val resolved = parts.joinToString("/")
+        return if (resolved.startsWith("ppt/")) resolved else null
     }
 
     private fun parseNotesSlide(bytes: ByteArray): String? {

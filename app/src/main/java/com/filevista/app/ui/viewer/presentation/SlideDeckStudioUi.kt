@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -45,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -108,15 +110,21 @@ fun SlideDeckStudioUi(
         return
     }
 
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { slides.size })
+    var savedSlideIndex by rememberSaveable(slides.size) { mutableIntStateOf(0) }
+    val pagerState = rememberPagerState(
+        initialPage = savedSlideIndex.coerceIn(0, slides.lastIndex),
+        pageCount = { slides.size }
+    )
     val filmstripState = rememberLazyListState()
     var showNotesSheet by rememberSaveable { mutableStateOf(false) }
+    var previewScopeDismissed by rememberSaveable { mutableStateOf(false) }
 
     val currentIndex = pagerState.currentPage.coerceIn(0, slides.lastIndex)
     val currentSlide = slides[currentIndex]
     val hasNotes = !currentSlide.notes.isNullOrBlank()
 
     LaunchedEffect(currentIndex) {
+        savedSlideIndex = currentIndex
         filmstripState.animateScrollToItem(currentIndex)
     }
 
@@ -127,6 +135,47 @@ fun SlideDeckStudioUi(
             .testTag(TestTags.PREVIEW_PPTX)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            if (!previewScopeDismissed) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = extendedColors.chromeSurface,
+                        border = BorderStroke(1.dp, extendedColors.borderHairline)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Offline text & table preview",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            IconButton(
+                                onClick = { previewScopeDismissed = true },
+                                modifier = Modifier.size(22.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Dismiss preview note",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Main 16:9 Stage with HorizontalPager
             Box(
                 modifier = Modifier

@@ -218,14 +218,18 @@ class Ole2Container private constructor(
             }
 
             val entriesPerSector = sectorSize / 4
-            val fat = IntArray(fatSectorIds.size * entriesPerSector) { FREESECT }
+            val fatLengthLong = fatSectorIds.size.toLong() * entriesPerSector.toLong()
+            if (fatLengthLong <= 0L || fatLengthLong > Int.MAX_VALUE.toLong()) {
+                throw IOException(CORRUPT_MESSAGE)
+            }
+            val fat = IntArray(fatLengthLong.toInt()) { FREESECT }
             for ((idx, fatSid) in fatSectorIds.withIndex()) {
                 val baseOffset = sectorOffset(fatSid, sectorSize, bytes.size)
                 val destBase = idx * entriesPerSector
                 for (j in 0 until entriesPerSector) {
-                    val entryOffset = baseOffset + j * 4
-                    fat[destBase + j] = if (entryOffset + 4 <= bytes.size) {
-                        readInt32LE(bytes, entryOffset)
+                    val entryOffsetLong = baseOffset.toLong() + j.toLong() * 4L
+                    fat[destBase + j] = if (entryOffsetLong >= 0L && entryOffsetLong + 4L <= bytes.size.toLong()) {
+                        readInt32LE(bytes, entryOffsetLong.toInt())
                     } else {
                         FREESECT
                     }
@@ -294,16 +298,16 @@ class Ole2Container private constructor(
                 val baseOffset = sectorOffset(currentDifat, sectorSize, data.size)
                 for (j in 0 until entriesPerDifatSector) {
                     if (result.size >= numFatSectors) break
-                    val slotOffset = baseOffset + j * 4
-                    if (slotOffset + 4 > data.size) break
-                    val sid = readInt32LE(data, slotOffset)
+                    val slotOffsetLong = baseOffset.toLong() + j.toLong() * 4L
+                    if (slotOffsetLong < 0L || slotOffsetLong + 4L > data.size.toLong()) break
+                    val sid = readInt32LE(data, slotOffsetLong.toInt())
                     if (sid == FREESECT || sid == ENDOFCHAIN || sid == FATSECT || sid == DIFSECT) continue
                     if (sid < 0 || sid >= numSectors) continue
                     result.add(sid)
                 }
-                val nextOffset = baseOffset + entriesPerDifatSector * 4
-                currentDifat = if (nextOffset + 4 <= data.size) {
-                    readInt32LE(data, nextOffset)
+                val nextOffsetLong = baseOffset.toLong() + entriesPerDifatSector.toLong() * 4L
+                currentDifat = if (nextOffsetLong >= 0L && nextOffsetLong + 4L <= data.size.toLong()) {
+                    readInt32LE(data, nextOffsetLong.toInt())
                 } else {
                     ENDOFCHAIN
                 }
@@ -423,10 +427,11 @@ class Ole2Container private constructor(
                 if (current < 0 || current >= miniFat.size || !visited.add(current)) {
                     throw IOException(CORRUPT_MESSAGE)
                 }
-                val srcOffset = current * miniSectorSize
-                if (srcOffset < 0 || srcOffset >= miniStream.size) {
+                val srcOffsetLong = current.toLong() * miniSectorSize.toLong()
+                if (srcOffsetLong < 0L || srcOffsetLong >= miniStream.size.toLong()) {
                     throw IOException(CORRUPT_MESSAGE)
                 }
+                val srcOffset = srcOffsetLong.toInt()
                 val available = miniStream.size - srcOffset
                 val toCopy = minOf(miniSectorSize, minOf(available, expectedSize - written))
                 System.arraycopy(miniStream, srcOffset, output, written, toCopy)
@@ -449,13 +454,13 @@ class Ole2Container private constructor(
         }
 
         internal fun readUInt16LE(bytes: ByteArray, offset: Int): Int {
-            if (offset < 0 || offset + 2 > bytes.size) throw IOException(CORRUPT_MESSAGE)
+            if (offset < 0 || offset.toLong() + 2L > bytes.size.toLong()) throw IOException(CORRUPT_MESSAGE)
             return (bytes[offset].toInt() and 0xFF) or
                 ((bytes[offset + 1].toInt() and 0xFF) shl 8)
         }
 
         internal fun readInt32LE(bytes: ByteArray, offset: Int): Int {
-            if (offset < 0 || offset + 4 > bytes.size) throw IOException(CORRUPT_MESSAGE)
+            if (offset < 0 || offset.toLong() + 4L > bytes.size.toLong()) throw IOException(CORRUPT_MESSAGE)
             return (bytes[offset].toInt() and 0xFF) or
                 ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
                 ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
@@ -466,7 +471,7 @@ class Ole2Container private constructor(
             readInt32LE(bytes, offset).toLong() and 0xFFFFFFFFL
 
         internal fun readInt64LE(bytes: ByteArray, offset: Int): Long {
-            if (offset < 0 || offset + 8 > bytes.size) throw IOException(CORRUPT_MESSAGE)
+            if (offset < 0 || offset.toLong() + 8L > bytes.size.toLong()) throw IOException(CORRUPT_MESSAGE)
             val low = readUInt32LE(bytes, offset)
             val high = readUInt32LE(bytes, offset + 4)
             return low or (high shl 32)

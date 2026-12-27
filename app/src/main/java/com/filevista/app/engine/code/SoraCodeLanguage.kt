@@ -61,45 +61,55 @@ class SoraCodeLanguage(
                 }
 
                 val slice = SliceCharSequence(text, lineStart, contentEnd)
-                val lexResult = CodeTokenLexer.tokenizeLine(slice, language, inBlockComment)
-                inBlockComment = lexResult.endsInBlockComment
-
-                if (lexResult.tokens.isEmpty()) {
+                if (slice.length > MAX_HIGHLIGHT_LINE_LENGTH) {
+                    // WHY: Extremely long minified lines (e.g. 1.8 MB single-line JSON) stall
+                    // span creation and canvas rendering; keep them plain without regex/token work.
                     spansBuilder.addIfNeeded(
                         lineIndex,
                         0,
                         TextStyle.makeStyle(CodeStudioSchemes.colorIdFor(CodeTokenType.NORMAL))
                     )
                 } else {
-                    for (token in lexResult.tokens) {
-                        val colorId = CodeStudioSchemes.colorIdFor(token.type)
-                        val bold = token.type == CodeTokenType.KEYWORD || token.type == CodeTokenType.LOG_ERROR
-                        val italic = token.type == CodeTokenType.COMMENT
-                        val style = TextStyle.makeStyle(colorId, 0, bold, italic, false)
-                        spansBuilder.add(lineIndex, SpanFactory.obtain(token.start, style))
+                    val lexResult = CodeTokenLexer.tokenizeLine(slice, language, inBlockComment)
+                    inBlockComment = lexResult.endsInBlockComment
 
-                        if (supportsFolding &&
-                            token.type == CodeTokenType.PUNCTUATION &&
-                            blockCount < MAX_FOLD_BLOCKS
-                        ) {
-                            for (pos in token.start until token.end) {
-                                val ch = slice[pos]
-                                when (ch) {
-                                    '{', '[' -> foldStack.addLast(FoldStart(ch, lineIndex, pos))
-                                    '}', ']' -> {
-                                        val expected = if (ch == '}') '{' else '['
-                                        if (foldStack.isNotEmpty() && foldStack.last().delimiter == expected) {
-                                            val open = foldStack.removeLast()
-                                            if (lineIndex > open.line) {
-                                                val block = CodeBlock().apply {
-                                                    startLine = open.line
-                                                    startColumn = open.column
-                                                    endLine = lineIndex
-                                                    endColumn = pos
-                                                    toBottomOfEndLine = true
+                    if (lexResult.tokens.isEmpty()) {
+                        spansBuilder.addIfNeeded(
+                            lineIndex,
+                            0,
+                            TextStyle.makeStyle(CodeStudioSchemes.colorIdFor(CodeTokenType.NORMAL))
+                        )
+                    } else {
+                        for (token in lexResult.tokens) {
+                            val colorId = CodeStudioSchemes.colorIdFor(token.type)
+                            val bold = token.type == CodeTokenType.KEYWORD || token.type == CodeTokenType.LOG_ERROR
+                            val italic = token.type == CodeTokenType.COMMENT
+                            val style = TextStyle.makeStyle(colorId, 0, bold, italic, false)
+                            spansBuilder.add(lineIndex, SpanFactory.obtain(token.start, style))
+
+                            if (supportsFolding &&
+                                token.type == CodeTokenType.PUNCTUATION &&
+                                blockCount < MAX_FOLD_BLOCKS
+                            ) {
+                                for (pos in token.start until token.end) {
+                                    val ch = slice[pos]
+                                    when (ch) {
+                                        '{', '[' -> foldStack.addLast(FoldStart(ch, lineIndex, pos))
+                                        '}', ']' -> {
+                                            val expected = if (ch == '}') '{' else '['
+                                            if (foldStack.isNotEmpty() && foldStack.last().delimiter == expected) {
+                                                val open = foldStack.removeLast()
+                                                if (lineIndex > open.line) {
+                                                    val block = CodeBlock().apply {
+                                                        startLine = open.line
+                                                        startColumn = open.column
+                                                        endLine = lineIndex
+                                                        endColumn = pos
+                                                        toBottomOfEndLine = true
+                                                    }
+                                                    styles.addCodeBlock(block)
+                                                    blockCount++
                                                 }
-                                                styles.addCodeBlock(block)
-                                                blockCount++
                                             }
                                         }
                                     }
@@ -147,5 +157,6 @@ class SoraCodeLanguage(
 
     private companion object {
         const val MAX_FOLD_BLOCKS = 2_000
+        const val MAX_HIGHLIGHT_LINE_LENGTH = 10_000
     }
 }
