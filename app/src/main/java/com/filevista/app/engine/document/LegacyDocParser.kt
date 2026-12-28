@@ -19,6 +19,8 @@ object LegacyDocParser {
     private const val INVALID_MESSAGE = "Invalid or corrupted DOC file."
 
     private const val FIB_WORD97_MAGIC = 0xA5EC
+    private const val FIB_WORD97_MIN_NFIB = 0x00C0
+    private const val WORD97_CLX_OFFSET = 0x01A2
     private const val FLAG_ENCRYPTED = 0x0100
     private const val FLAG_WHICH_TABLE_STREAM = 0x0200
     private const val FC_CLX_INDEX = 33
@@ -63,7 +65,7 @@ object LegacyDocParser {
         val tableStreamName = if ((flags and FLAG_WHICH_TABLE_STREAM) != 0) "1Table" else "0Table"
         val tableStream = container.readStream(tableStreamName) ?: throw IOException(INVALID_MESSAGE)
 
-        val (fcClx, lcbClx) = readClxLocation(wordDoc)
+        val (fcClx, lcbClx) = readClxLocation(wordDoc, tableStream.size.toLong())
         if (lcbClx <= 0L || fcClx < 0L || fcClx + lcbClx > tableStream.size.toLong()) {
             throw IOException(INVALID_MESSAGE)
         }
@@ -84,21 +86,37 @@ object LegacyDocParser {
         )
     }
 
-    private fun readClxLocation(wordDoc: ByteArray): Pair<Long, Long> {
+    private fun readClxLocation(wordDoc: ByteArray, tableStreamSize: Long): Pair<Long, Long> {
         val csw = readUInt16LE(wordDoc, 32)
         val cslwOffset = 34 + csw * 2
-        if (cslwOffset + 2 > wordDoc.size) throw IOException(INVALID_MESSAGE)
-        val cslw = readUInt16LE(wordDoc, cslwOffset)
-        val cbRgFcLcbOffset = cslwOffset + 2 + cslw * 4
-        if (cbRgFcLcbOffset + 2 > wordDoc.size) throw IOException(INVALID_MESSAGE)
-        val cbRgFcLcb = readUInt16LE(wordDoc, cbRgFcLcbOffset)
-        if (cbRgFcLcb <= FC_CLX_INDEX) throw IOException(INVALID_MESSAGE)
-
-        val clxEntryOffset = cbRgFcLcbOffset + 2 + FC_CLX_INDEX * 8
-        if (clxEntryOffset + 8 > wordDoc.size) throw IOException(INVALID_MESSAGE)
-        val fcClx = readUInt32LE(wordDoc, clxEntryOffset)
-        val lcbClx = readUInt32LE(wordDoc, clxEntryOffset + 4)
-        return fcClx to lcbClx
+        if (cslwOffset + 2 <= wordDoc.size) {
+            val cslw = readUInt16LE(wordDoc, cslwOffset)
+            val cbRgFcLcbOffset = cslwOffset + 2 + cslw * 4
+            if (cbRgFcLcbOffset + 2 <= wordDoc.size) {
+                val cbRgFcLcb = readUInt16LE(wordDoc, cbRgFcLcbOffset)
+                if (cbRgFcLcb > FC_CLX_INDEX) {
+                    val clxEntryOffset = cbRgFcLcbOffset + 2 + FC_CLX_INDEX * 8
+                    if (clxEntryOffset + 8 > wordDoc.size) throw IOException(INVALID_MESSAGE)
+                    val fcClx = readUInt32LE(wordDoc, clxEntryOffset)
+                    val lcbClx = readUInt32LE(wordDoc, clxEntryOffset + 4)
+                    return fcClx to lcbClx
+                }
+                // Minimal Word 97+ FIBs written with zeroed section counts store fcClx/lcbClx
+                // at the canonical fixed offset 0x01A2 (418).
+                val nFib = readUInt16LE(wordDoc, 2)
+                if (csw == 0 && cslw == 0 && cbRgFcLcb == 0 &&
+                    nFib >= FIB_WORD97_MIN_NFIB &&
+                    wordDoc.size >= WORD97_CLX_OFFSET + 8
+                ) {
+                    val fcClx = readUInt32LE(wordDoc, WORD97_CLX_OFFSET)
+                    val lcbClx = readUInt32LE(wordDoc, WORD97_CLX_OFFSET + 4)
+                    if (lcbClx > 0L && fcClx + lcbClx <= tableStreamSize) {
+                        return fcClx to lcbClx
+                    }
+                }
+            }
+        }
+        throw IOException(INVALID_MESSAGE)
     }
 
     private fun extractPieceText(

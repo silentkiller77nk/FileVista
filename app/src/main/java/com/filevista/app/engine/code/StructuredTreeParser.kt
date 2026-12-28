@@ -473,8 +473,10 @@ object StructuredTreeParser {
                 }
                 if (nodeCount >= MAX_NODES) {
                     truncated = true
-                    pos++
-                    continue
+                    // Stop walking immediately so indented children of the skipped entry
+                    // never trigger a spurious "Unexpected indentation" error while unwinding.
+                    pos = lines.size
+                    break
                 }
 
                 if (line.text == "-" || line.text.startsWith("- ")) {
@@ -503,7 +505,7 @@ object StructuredTreeParser {
                         } else {
                             if (children.size == 1) "{1 key}" else "{${children.size} keys}"
                         }
-                        nodeCount++
+                        countNode()
                         nodes.add(
                             StructuredNode(
                                 id = nodePath,
@@ -533,12 +535,12 @@ object StructuredTreeParser {
             depth: Int
         ): StructuredNode {
             if (rest.isEmpty()) {
-                val children = if (pos < lines.size && lines[pos].indent > dashIndent) {
+                val children = if (pos < lines.size && lines[pos].indent > dashIndent && nodeCount < MAX_NODES) {
                     parseBlock(lines[pos].indent, itemPath, depth + 1)
                 } else {
                     emptyList()
                 }
-                nodeCount++
+                countNode()
                 val preview = if (children.size == 1) "{1 key}" else "{${children.size} keys}"
                 return StructuredNode(
                     id = itemPath,
@@ -558,12 +560,12 @@ object StructuredTreeParser {
                 val firstChildPath = appendObjectPath(itemPath, k)
                 val children = mutableListOf<StructuredNode>()
                 if (v.isEmpty()) {
-                    val nested = if (pos < lines.size && lines[pos].indent > dashIndent) {
+                    val nested = if (pos < lines.size && lines[pos].indent > dashIndent && nodeCount < MAX_NODES) {
                         parseBlock(lines[pos].indent, firstChildPath, depth + 2)
                     } else {
                         emptyList()
                     }
-                    nodeCount++
+                    countNode()
                     children.add(
                         StructuredNode(
                             id = firstChildPath,
@@ -580,10 +582,10 @@ object StructuredTreeParser {
                 } else {
                     children.add(makeScalarOrInlineNode(k, firstChildPath, stripInlineComment(v), depth + 1))
                 }
-                if (pos < lines.size && lines[pos].indent > dashIndent) {
+                if (pos < lines.size && lines[pos].indent > dashIndent && nodeCount < MAX_NODES) {
                     children.addAll(parseBlock(lines[pos].indent, itemPath, depth + 1))
                 }
-                nodeCount++
+                countNode()
                 val preview = if (children.size == 1) "{1 key}" else "{${children.size} keys}"
                 return StructuredNode(
                     id = itemPath,
@@ -612,7 +614,7 @@ object StructuredTreeParser {
                 val children = items.mapIndexed { idx, elem ->
                     makeScalarNode("[$idx]", "$path[$idx]", elem, depth + 1)
                 }
-                nodeCount++
+                countNode()
                 return StructuredNode(
                     id = path,
                     key = key,
@@ -634,7 +636,7 @@ object StructuredTreeParser {
             raw: String,
             depth: Int
         ): StructuredNode {
-            nodeCount++
+            countNode()
             val lower = raw.lowercase()
             val (type, preview) = when {
                 raw.startsWith("\"") && raw.endsWith("\"") && raw.length >= 2 ->
@@ -677,6 +679,14 @@ object StructuredTreeParser {
                 }
             }
             return null
+        }
+
+        private fun countNode() {
+            if (nodeCount < MAX_NODES) {
+                nodeCount++
+            } else {
+                truncated = true
+            }
         }
 
         private fun stripInlineComment(value: String): String {
