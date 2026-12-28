@@ -29,7 +29,7 @@ class AndroidManifestSecurityTest {
     }
 
     @Test
-    fun declaresNoInternetOrBroadStoragePermissions() {
+    fun allowsOnlyScopedNetworkPermissionsAndForbidsStorageAndSensitivePermissions() {
         val doc = parseManifest()
         val permissions = doc.getElementsByTagName("uses-permission")
         val declaredNames = (0 until permissions.length).mapNotNull { idx ->
@@ -38,23 +38,33 @@ class AndroidManifestSecurityTest {
                 ?: el?.getAttribute("android:name")
         }
 
-        val forbidden = setOf(
+        val allowlist = setOf(
             "android.permission.INTERNET",
-            "android.permission.ACCESS_NETWORK_STATE",
+            "android.permission.ACCESS_NETWORK_STATE"
+        )
+        val forbidden = setOf(
             "android.permission.READ_EXTERNAL_STORAGE",
             "android.permission.WRITE_EXTERNAL_STORAGE",
             "android.permission.MANAGE_EXTERNAL_STORAGE",
             "android.permission.READ_MEDIA_IMAGES",
             "android.permission.READ_MEDIA_VIDEO",
-            "android.permission.READ_MEDIA_AUDIO"
+            "android.permission.READ_MEDIA_AUDIO",
+            "android.permission.ACCESS_FINE_LOCATION",
+            "android.permission.ACCESS_COARSE_LOCATION",
+            "android.permission.CAMERA",
+            "android.permission.READ_CONTACTS",
+            "android.permission.WRITE_CONTACTS",
+            "android.permission.RECORD_AUDIO"
         )
         declaredNames.forEach { name ->
             assertFalse("Forbidden permission declared: $name", name in forbidden)
+            assertTrue("Unexpected permission outside scoped allowlist: $name", name in allowlist)
         }
+        assertEquals(allowlist, declaredNames.toSet())
     }
 
     @Test
-    fun disablesAllowBackupOnApplication() {
+    fun disablesAllowBackupAndCleartextTrafficOnApplication() {
         val doc = parseManifest()
         val appNodes = doc.getElementsByTagName("application")
         assertEquals(1, appNodes.length)
@@ -62,6 +72,10 @@ class AndroidManifestSecurityTest {
         val allowBackup = appEl.getAttributeNS(ANDROID_NS, "allowBackup")
             .ifBlank { appEl.getAttribute("android:allowBackup") }
         assertEquals("false", allowBackup)
+
+        val cleartext = appEl.getAttributeNS(ANDROID_NS, "usesCleartextTraffic")
+            .ifBlank { appEl.getAttribute("android:usesCleartextTraffic") }
+        assertEquals("false", cleartext)
     }
 
     @Test
