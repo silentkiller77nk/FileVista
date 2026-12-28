@@ -30,6 +30,7 @@ android {
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "ENTITLEMENT_API_BASE_URL", "\"\"")
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -72,6 +73,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         resources {
@@ -112,6 +114,7 @@ dependencies {
     implementation(libs.androidx.exifinterface)
     implementation(platform(libs.sora.editor.bom))
     implementation(libs.sora.editor)
+    implementation(libs.billing.ktx)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

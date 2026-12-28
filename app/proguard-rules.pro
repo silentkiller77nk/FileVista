@@ -26,3 +26,11 @@
 -keepclasseswithmembernames,includedescriptorclasses class io.github.rosemoe.sora.** {
     native <methods>;
 }
+
+# Google Play Billing Library v7 (com.android.billingclient:billing-ktx:7.1.1)
+# Keep AIDL/service callback surfaces while preserving full R8 shrinking elsewhere.
+-keep class com.android.vending.billing.** { *; }
+-keep class com.android.billingclient.api.Purchase { *; }
+-keep class com.android.billingclient.api.ProductDetails { *; }
+-keep class com.android.billingclient.api.AccountIdentifiers { *; }
+-keep class com.android.billingclient.api.BillingResult { *; }
