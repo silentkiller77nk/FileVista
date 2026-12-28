@@ -17,6 +17,16 @@ val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPass.isNullOrBlank()
 
+val entitlementApiBaseUrl = (
+    providers.gradleProperty("FILEVISTA_ENTITLEMENT_API_URL").orNull
+        ?: providers.environmentVariable("FILEVISTA_ENTITLEMENT_API_URL").orNull
+        ?: ""
+    )
+    .trim()
+    .trimEnd('/')
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+
 android {
     namespace = "com.filevista.app"
     compileSdk = 36
@@ -30,7 +40,7 @@ android {
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "ENTITLEMENT_API_BASE_URL", "\"\"")
+        buildConfigField("String", "ENTITLEMENT_API_BASE_URL", "\"$entitlementApiBaseUrl\"")
         vectorDrawables {
             useSupportLibrary = true
         }
