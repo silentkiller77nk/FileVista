@@ -161,4 +161,96 @@ class FileLibraryStoreTest {
         assertEquals("image/jpeg", reloaded.mimeType)
         assertEquals(FileType.JPG, reloaded.fileType)
     }
+
+    @Test
+    fun enforces100UriNonFavoriteCapWhilePreservingPinnedFavorites() {
+        val storage = InMemoryStorage()
+        var now = 1_000L
+        val store = FileLibraryStore(
+            storage = storage,
+            maxRecentFiles = 150,
+            clock = { ++now },
+            maxFavoriteFiles = 100
+        )
+
+        val favorites = (1..5).map { idx ->
+            sampleFile(1_000 + idx, "pinned$idx.pdf")
+        }
+        favorites.forEach { fav ->
+            store.recordOpenedFile(fav)
+            store.addFavorite(fav)
+        }
+
+        // Open 120 newer non-favorite files so the 5 favorites are the oldest entries in recents.
+        (1..120).forEach { idx ->
+            store.recordOpenedFile(sampleFile(idx, "recent$idx.txt"))
+        }
+
+        val reloadedFavorites = store.loadFavorites()
+        assertEquals(5, reloadedFavorites.size)
+        assertTrue(favorites.all { fav -> reloadedFavorites.any { it.uriString == fav.uriString } })
+
+        val recent = store.loadRecentFiles()
+        val recentUris = recent.map { it.uriString }.toSet()
+        val nonFavoritesInRecent = recent.filterNot { it.isFavorite }
+
+        assertEquals(FileLibraryStore.MAX_PERSISTED_URIS, nonFavoritesInRecent.size)
+        assertEquals(FileLibraryStore.MAX_PERSISTED_URIS + favorites.size, recent.size)
+        assertTrue(favorites.all { fav -> fav.uriString in recentUris })
+
+        // Newest 100 non-favorites (21..120) stay; oldest 20 (1..20) are evicted.
+        assertTrue((21..120).all { idx -> sampleFile(idx, "recent$idx.txt").uriString in recentUris })
+        assertTrue((1..20).none { idx -> sampleFile(idx, "recent$idx.txt").uriString in recentUris })
+    }
+
+    @Test
+    fun reResolvesLegacyUnknownEntriesToConcreteV2FileTypesOnLoad() {
+        val storage = InMemoryStorage()
+        storage.putString(
+            FileLibraryStore.RECENT_FILES_KEY,
+            """[
+                {"uri":"content://legacy/1","name":"notes.odt","fileType":"UNKNOWN","size":100,"modified":10,"opened":20},
+                {"uri":"content://legacy/2","name":"budget.xls","fileType":"UNKNOWN","size":200,"modified":11,"opened":21},
+                {"uri":"content://legacy/3","name":"deck.ppt","fileType":"UNKNOWN","size":300,"modified":12,"opened":22},
+                {"uri":"content://legacy/4","name":"logo.svg","fileType":"UNKNOWN","size":400,"modified":13,"opened":23},
+                {"uri":"content://legacy/5","name":"config.yaml","fileType":"UNKNOWN","size":500,"modified":14,"opened":24}
+            ]"""
+        )
+        storage.putString(
+            FileLibraryStore.FAVORITE_FILES_KEY,
+            """[
+                {"uri":"content://legacy/4","name":"logo.svg","fileType":"UNKNOWN","size":400,"modified":13,"opened":23},
+                {"uri":"content://legacy/5","name":"config.yaml","fileType":"UNKNOWN","size":500,"modified":14,"opened":24}
+            ]"""
+        )
+
+        val store = FileLibraryStore(storage)
+        val recents = store.loadRecentFiles()
+        assertEquals(5, recents.size)
+        assertEquals(FileType.ODT, recents[0].fileType)
+        assertEquals(FileType.XLS, recents[1].fileType)
+        assertEquals(FileType.PPT, recents[2].fileType)
+        assertEquals(FileType.SVG, recents[3].fileType)
+        assertEquals(FileType.YAML, recents[4].fileType)
+
+        val favs = store.loadFavorites()
+        assertEquals(2, favs.size)
+        assertEquals(FileType.SVG, favs[0].fileType)
+        assertEquals(FileType.YAML, favs[1].fileType)
+    }
+
+    @Test
+    fun fallsBackSafelyToUnknownForCorruptOrRemovedEnumStrings() {
+        val storage = InMemoryStorage()
+        storage.putString(
+            FileLibraryStore.RECENT_FILES_KEY,
+            """[{"uri":"content://legacy/99","name":"archive.xyz","fileType":"LEGACY_DELETED_TYPE_V0","type":"BOGUS","mime":"application/octet-stream","size":64,"modified":1,"opened":2}]"""
+        )
+
+        val store = FileLibraryStore(storage)
+        val recents = store.loadRecentFiles()
+        assertEquals(1, recents.size)
+        assertEquals(FileType.UNKNOWN, recents[0].fileType)
+        assertEquals("archive.xyz", recents[0].name)
+    }
 }
