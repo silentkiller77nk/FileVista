@@ -5,6 +5,7 @@
     <!-- Navigation -->
     <string name="nav_home">Home</string>
     <string name="nav_files">Files</string>
+    <string name="nav_business">Business</string>
     <string name="nav_favorites">Favorites</string>
     <string name="nav_profile">Profile</string>
 

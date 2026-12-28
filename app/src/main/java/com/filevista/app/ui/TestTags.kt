@@ -5,8 +5,12 @@ object TestTags {
     const val BOTTOM_NAV = "bottom_nav"
     const val NAV_HOME = "nav_home"
     const val NAV_FILES = "nav_files"
+    const val NAV_BUSINESS = "nav_business"
     const val NAV_FAVORITES = "nav_favorites"
     const val NAV_PROFILE = "nav_profile"
+
+    // Business Studio
+    const val BUSINESS_SCREEN = "business_screen"
 
     // Home
     const val HOME_SCREEN = "home_screen"

@@ -45,6 +45,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.filevista.app.R
 import com.filevista.app.data.SafFileRepository
+import com.filevista.app.data.business.BusinessStore
 import com.filevista.app.data.editor.EditorDraftStore
 import com.filevista.app.data.editor.EditorRecoveryStore
 import com.filevista.app.data.editor.PendingEditorBackup
@@ -53,6 +54,9 @@ import com.filevista.app.data.model.FileCategory
 import com.filevista.app.data.model.FileItem
 import com.filevista.app.data.model.FileType
 import com.filevista.app.data.preview.FilePreviewRepository
+import com.filevista.app.ui.business.BusinessDashboardScreen
+import com.filevista.app.ui.business.BusinessViewModel
+import com.filevista.app.ui.business.BusinessViewModelFactory
 import com.filevista.app.ui.components.BottomNav
 import com.filevista.app.ui.editor.TextEditorScreen
 import com.filevista.app.ui.editor.TextEditorViewModel
@@ -81,6 +85,9 @@ fun FileVistaNavHost(
     }
     val draftStore = remember(context) {
         EditorDraftStore.forAppFilesDir(context.applicationContext.filesDir)
+    }
+    val businessStore = remember(context) {
+        BusinessStore.forAppFilesDir(context.applicationContext.filesDir)
     }
     val navController = rememberNavController()
     val coroutineScope = rememberCoroutineScope()
@@ -380,8 +387,9 @@ fun FileVistaNavHost(
                             val destination = when (index) {
                                 0 -> Screen.route(Screen.Home)
                                 1 -> Screen.route(Screen.Files())
-                                2 -> Screen.route(Screen.Favorites)
-                                3 -> Screen.route(Screen.Profile)
+                                2 -> Screen.route(Screen.Business)
+                                3 -> Screen.route(Screen.Favorites)
+                                4 -> Screen.route(Screen.Profile)
                                 else -> return@BottomNav
                             }
                             navigateToTab(destination, restore = true)
@@ -552,6 +560,22 @@ fun FileVistaNavHost(
                     }
                 )
             }
+            composable(Screen.route(Screen.Business)) {
+                val businessFactory = remember(businessStore, context) {
+                    BusinessViewModelFactory(businessStore, context.applicationContext)
+                }
+                val businessViewModel: BusinessViewModel = viewModel(
+                    key = "business_studio",
+                    factory = businessFactory
+                )
+                BusinessDashboardScreen(
+                    viewModel = businessViewModel,
+                    safRepository = repository,
+                    onOpenUriInViewer = { uriString ->
+                        navigateToPreview(uriString)
+                    }
+                )
+            }
             composable(Screen.route(Screen.Favorites)) {
                 FavoritesScreen(
                     favorites = favoriteFiles,
@@ -630,8 +654,9 @@ fun FileVistaNavHost(
 
 private fun currentScreenIndex(route: String): Int = when {
     route == Screen.route(Screen.Home) -> 0
-    route == Screen.route(Screen.Favorites) -> 2
-    route == Screen.route(Screen.Profile) -> 3
+    route == Screen.route(Screen.Business) -> 2
+    route == Screen.route(Screen.Favorites) -> 3
+    route == Screen.route(Screen.Profile) -> 4
     else -> 1
 }
 

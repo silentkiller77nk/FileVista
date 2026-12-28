@@ -11,6 +11,7 @@ sealed class Screen {
     data class Files(val category: String = "ALL") : Screen()
     data class Preview(val uri: String) : Screen()
     data class Editor(val uri: String) : Screen()
+    object Business : Screen()
     object Favorites : Screen()
     object Profile : Screen()
 
@@ -20,6 +21,7 @@ sealed class Screen {
             is Files -> "files?category=${screen.category}"
             is Preview -> "preview/${Uri.encode(screen.uri)}"
             is Editor -> "editor/${Uri.encode(screen.uri)}"
+            is Business -> "business"
             is Favorites -> "favorites"
             is Profile -> "profile"
         }

@@ -1,6 +1,7 @@
 package com.filevista.app.ui.components
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
@@ -29,6 +30,7 @@ fun BottomNav(
     val tabs = listOf(
         BottomNavTab(R.string.nav_home, Icons.Default.Home, TestTags.NAV_HOME),
         BottomNavTab(R.string.nav_files, Icons.Default.Folder, TestTags.NAV_FILES),
+        BottomNavTab(R.string.nav_business, Icons.Default.BusinessCenter, TestTags.NAV_BUSINESS),
         BottomNavTab(R.string.nav_favorites, Icons.Default.Favorite, TestTags.NAV_FAVORITES),
         BottomNavTab(R.string.nav_profile, Icons.Default.Person, TestTags.NAV_PROFILE)
     )
