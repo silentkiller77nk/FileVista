@@ -209,6 +209,7 @@ fun HomeScreen(
                     HeroSection(
                         onOpenFile = onOpenFile,
                         onBrowse = onBrowse,
+                        libraryCount = recentFiles.size,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
                 }

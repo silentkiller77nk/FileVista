@@ -2,10 +2,12 @@ package com.filevista.app.engine.image
 
 import android.content.ContentResolver
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.exifinterface.media.ExifInterface
 import java.io.IOException
 import java.util.Locale
 
+@Immutable
 data class ImageTechMetadata(
     val originalWidth: Int,
     val originalHeight: Int,

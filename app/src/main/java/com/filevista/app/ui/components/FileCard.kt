@@ -3,6 +3,7 @@ package com.filevista.app.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,6 +49,7 @@ import com.filevista.app.data.model.FileItem
 import com.filevista.app.data.model.FileType
 import com.filevista.app.ui.TestTags
 import com.filevista.app.ui.theme.FileVistaTheme
+import com.filevista.app.ui.theme.JetBrainsMonoFontFamily
 import com.filevista.app.ui.theme.badgeColor
 
 /** Edit action and Editable badge share the single-source-of-truth 2 MB bound. */
@@ -123,7 +125,7 @@ fun FileCard(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(4.dp))
@@ -137,6 +139,7 @@ fun FileCard(
                         Text(
                             text = extension,
                             style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
                                 color = studioAccent,
                                 fontWeight = FontWeight.Bold
                             ),
@@ -146,7 +149,9 @@ fun FileCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "$formattedSize · $dateText",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily
+                        ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -202,6 +207,169 @@ fun FileCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun FileGridCard(
+    file: FileItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showEditBadge: Boolean = true,
+    onToggleFavorite: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+    removeContentDescription: String? = null
+) {
+    val extension = remember(file.name, file.fileType) {
+        file.name.substringAfterLast('.', "").takeIf { it.isNotBlank() }
+            ?.uppercase() ?: file.fileType.displayName
+    }
+    val formattedSize = remember(file.sizeBytes) { file.formattedSize }
+    val rawDate = remember(file.lastOpened, file.lastModified) {
+        if (file.lastOpened > 0L) file.formattedLastOpened else file.formattedDate
+    }
+    val extendedColors = FileVistaTheme.colors
+    val studioAccent = file.fileType.studioCategory.badgeColor()
+    val badgeBg = remember(studioAccent) { studioAccent.copy(alpha = 0.14f) }
+    val icon = remember(file.fileType) { fileIcon(file.fileType) }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(TestTags.fileCard(file.name))
+            .clickable(role = Role.Button, onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = extendedColors.paperSurface,
+        border = BorderStroke(1.dp, extendedColors.borderHairline),
+        shadowElevation = 1.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .background(
+                            color = badgeBg,
+                            shape = RoundedCornerShape(12.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = studioAccent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onToggleFavorite != null) {
+                        IconButton(
+                            onClick = onToggleFavorite,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .testTag(TestTags.fileCardFavorite(file.name))
+                        ) {
+                            Icon(
+                                imageVector = if (file.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = stringResource(
+                                    if (file.isFavorite) R.string.cd_remove_favorite else R.string.cd_add_favorite
+                                ),
+                                tint = if (file.isFavorite) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (onRemove != null) {
+                        IconButton(
+                            onClick = onRemove,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .testTag(TestTags.fileCardRemove(file.name))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = removeContentDescription ?: stringResource(R.string.action_remove),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = file.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                minLines = 2
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(5.dp),
+                    color = badgeBg
+                ) {
+                    Text(
+                        text = extension,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = studioAccent,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+                if (file.fileType.canEdit && file.sizeBytes <= MAX_EDITABLE_FILE_BYTES && showEditBadge) {
+                    Surface(
+                        shape = RoundedCornerShape(5.dp),
+                        color = extendedColors.primaryAccent.copy(alpha = 0.12f)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.badge_editable),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = extendedColors.primaryAccent,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = "$formattedSize · $rawDate",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

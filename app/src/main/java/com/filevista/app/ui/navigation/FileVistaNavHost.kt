@@ -71,7 +71,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun FileVistaNavHost(
     initialViewUri: Uri? = null,
-    incomingViewRequestId: Long = 0L
+    incomingViewRequestId: Long = 0L,
+    incomingErrorMessage: String? = null
 ) {
     val context = LocalContext.current
     val repository = remember(context) { SafFileRepository(context.applicationContext) }
@@ -179,17 +180,32 @@ fun FileVistaNavHost(
         }
     }
 
-    val incomingViewKey = initialViewUri?.let { "$incomingViewRequestId:$it" }
+    val incomingViewKey = "$incomingViewRequestId:${initialViewUri ?: incomingErrorMessage.orEmpty()}"
     LaunchedEffect(incomingViewKey) {
-        if (initialViewUri != null && incomingViewKey != null && incomingViewKey != handledViewKey) {
+        if (incomingViewRequestId <= 0L && initialViewUri == null && incomingErrorMessage == null) {
+            return@LaunchedEffect
+        }
+        if (incomingViewKey != handledViewKey) {
             handledViewKey = incomingViewKey
-            val resolved = withContext(Dispatchers.IO) {
-                repository.resolveTemporaryDocument(initialViewUri)
+            if (initialViewUri != null) {
+                val resolved = withContext(Dispatchers.IO) {
+                    repository.resolveTemporaryDocument(initialViewUri)
+                }
+                if (resolved != null) {
+                    externalPreviewFile = resolved
+                } else {
+                    snackbarHostState.showSnackbar(
+                        message = "File access expired or was revoked by the source app — please share or reopen the file.",
+                        duration = SnackbarDuration.Long
+                    )
+                }
+                navigateToPreview(initialViewUri.toString())
+            } else if (!incomingErrorMessage.isNullOrBlank()) {
+                snackbarHostState.showSnackbar(
+                    message = incomingErrorMessage,
+                    duration = SnackbarDuration.Long
+                )
             }
-            if (resolved != null) {
-                externalPreviewFile = resolved
-            }
-            navigateToPreview(initialViewUri.toString())
         }
     }
 

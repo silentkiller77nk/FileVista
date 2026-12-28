@@ -1,5 +1,6 @@
 package com.filevista.app.data.model
 
+import androidx.compose.runtime.Immutable
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -8,6 +9,7 @@ import java.util.Locale
  * Representation of a file item within FileVista.
  * Fully compatible with Storage Access Framework Uri strings.
  */
+@Immutable
 data class FileItem(
     val id: String,
     val name: String,

@@ -1,6 +1,7 @@
 package com.filevista.app.ui.preview
 
 import android.graphics.Bitmap
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -27,15 +28,21 @@ enum class PreviewErrorKind {
     GENERIC
 }
 
+@Immutable
 sealed interface PreviewUiState {
+    @Immutable
     data object Loading : PreviewUiState
+
+    @Immutable
     data class Ready(val content: PreviewContent) : PreviewUiState
+
     /**
      * Phase 6B-2 (S2-B): [isRetryable] is `true` by default for full source
      * compatibility. Phase 7B also sets it to `false` for deterministic preview
      * failures (unsupported kinds, permanent size/format limits, invalid text), where
      * retrying can never succeed.
      */
+    @Immutable
     data class Error(
         val message: String,
         val isRetryable: Boolean = true,

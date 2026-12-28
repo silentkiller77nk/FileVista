@@ -12,16 +12,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -62,6 +68,7 @@ import com.filevista.app.data.model.FileSortOrder
 import com.filevista.app.data.model.FileType
 import com.filevista.app.ui.TestTags
 import com.filevista.app.ui.components.FileCard
+import com.filevista.app.ui.components.FileGridCard
 import com.filevista.app.ui.theme.FileVistaTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -80,8 +87,10 @@ fun FileBrowserScreen(
     var search by rememberSaveable { mutableStateOf("") }
     var sortOrder by rememberSaveable { mutableStateOf(FileSortOrder.MODIFIED) }
     var sortMenuExpanded by rememberSaveable { mutableStateOf(false) }
+    var isGridView by rememberSaveable { mutableStateOf(false) }
     var showClearConfirm by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
 
     val categories = remember {
         listOf(
@@ -234,6 +243,15 @@ fun FileBrowserScreen(
                         contentDescription = null
                     )
                 }
+                IconButton(
+                    onClick = { isGridView = !isGridView }
+                ) {
+                    Icon(
+                        imageVector = if (isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                        contentDescription = if (isGridView) "Switch to list view" else "Switch to grid view",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
                 DropdownMenu(
                     expanded = sortMenuExpanded,
                     onDismissRequest = { sortMenuExpanded = false },
@@ -312,6 +330,31 @@ fun FileBrowserScreen(
                         ) {
                             Text(stringResource(R.string.files_clear_filters))
                         }
+                    }
+                }
+            } else if (isGridView) {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 164.dp),
+                    state = gridState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag(TestTags.FILES_LIST),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    gridItems(
+                        items = filteredFiles,
+                        key = { it.uriString },
+                        contentType = { "file_grid_tile" }
+                    ) { file ->
+                        FileGridCard(
+                            file = file,
+                            onClick = { onFileClick(file) },
+                            onToggleFavorite = { onToggleFavorite(file) },
+                            onRemove = { onRemoveRecent(file) },
+                            removeContentDescription = stringResource(R.string.cd_remove_recent)
+                        )
                     }
                 }
             } else {

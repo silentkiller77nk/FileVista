@@ -11,25 +11,25 @@ val FileVistaBlue = Color(0xFF0976CC)
 val FileVistaBlueLight = Color(0xFF74B9FF)
 val FileVistaBlueDark = Color(0xFF065FA6)
 
-// Light theme surface colors
-val SurfaceLight = Color(0xFFF8F9FE)
-val SurfaceCardLight = Color.White
-val SurfaceElevatedLight = Color(0xFFF1F3FB)
+// Light theme surface colors (Crisp Alabaster)
+val SurfaceLight = Color(0xFFF6F8FB)
+val SurfaceCardLight = Color(0xFFFFFFFF)
+val SurfaceElevatedLight = Color(0xFFEEF2F7)
 val PrimaryContainerLight = Color(0xFFEDE9FE)
 val OnPrimaryContainerLight = Color(0xFF231955)
 
-// Dark theme surface colors
-val SurfaceDark = Color(0xFF0F0F1A)
-val SurfaceCardDark = Color(0xFF181829)
-val SurfaceElevatedDark = Color(0xFF222238)
-val PrimaryContainerDark = Color(0xFF2E275E)
+// Dark theme surface colors (Obsidian Slate)
+val SurfaceDark = Color(0xFF0C1018)
+val SurfaceCardDark = Color(0xFF141923)
+val SurfaceElevatedDark = Color(0xFF1D2432)
+val PrimaryContainerDark = Color(0xFF282452)
 val OnPrimaryContainerDark = Color(0xFFEDE9FE)
 
 // Text
-val OnSurfaceLight = Color(0xFF1A1A2E)
-val OnSurfaceVariantLight = Color(0xFF4B5563)
+val OnSurfaceLight = Color(0xFF0F172A)
+val OnSurfaceVariantLight = Color(0xFF475569)
 val OnSurfaceDark = Color(0xFFF8FAFC)
-val OnSurfaceVariantDark = Color(0xFFB4B6C9)
+val OnSurfaceVariantDark = Color(0xFF94A3B8)
 
 // Error
 val ErrorLight = Color(0xFFDC2626)
@@ -43,21 +43,21 @@ val SecondaryGradientEnd = Color(0xFF055CA3)
 
 // === FileVista v2.0 Extended Design Tokens ===
 
-// Light (Day)
-val CanvasBackdropLight = Color(0xFFF1F5F9)
+// Light (Crisp Alabaster)
+val CanvasBackdropLight = Color(0xFFF3F6FA)
 val PaperSurfaceLight = Color(0xFFFFFFFF)
-val ChromeSurfaceLight = Color(0xF0FFFFFF)
+val ChromeSurfaceLight = Color(0xF5FFFFFF)
 val PrimaryAccentLight = Color(0xFF2563EB)
 val PremiumGoldLight = Color(0xFFD97706)
-val BorderHairlineLight = Color(0xFFE2E8F0)
+val BorderHairlineLight = Color(0xFFDFE5EE)
 
-// Dark (Obsidian)
-val CanvasBackdropDark = Color(0xFF0B0E14)
-val PaperSurfaceDark = Color(0xFF151922)
-val ChromeSurfaceDark = Color(0xF0121620)
+// Dark (Obsidian Slate)
+val CanvasBackdropDark = Color(0xFF0A0E15)
+val PaperSurfaceDark = Color(0xFF131822)
+val ChromeSurfaceDark = Color(0xF50F141D)
 val PrimaryAccentDark = Color(0xFF60A5FA)
 val PremiumGoldDark = Color(0xFFFBBF24)
-val BorderHairlineDark = Color(0xFF242B3D)
+val BorderHairlineDark = Color(0xFF222A3A)
 
 // Sepia reading palette
 val SepiaBackdrop = Color(0xFFEFE6D5)

@@ -1,5 +1,13 @@
 package com.filevista.app.ui.preview
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -8,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,39 +24,59 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filevista.app.R
 import com.filevista.app.core.format.FormatCategory
+import com.filevista.app.data.model.FileItem
 import com.filevista.app.data.preview.PreviewContent
+import com.filevista.app.data.storage.DownloadState
+import com.filevista.app.data.storage.FileDownloadManager
 import com.filevista.app.ui.TestTags
 import com.filevista.app.ui.components.MAX_EDITABLE_FILE_BYTES
 import com.filevista.app.ui.files.FileDetailsDialog
 import com.filevista.app.ui.theme.FileVistaTheme
+import com.filevista.app.ui.theme.JetBrainsMonoFontFamily
 import com.filevista.app.ui.theme.badgeColor
 import com.filevista.app.ui.viewer.StudioTopBar
 import com.filevista.app.ui.viewer.ViewerErrorState
@@ -61,6 +90,8 @@ import com.filevista.app.ui.viewer.markup.XmlStudioUi
 import com.filevista.app.ui.viewer.presentation.SlideDeckStudioUi
 import com.filevista.app.ui.viewer.spreadsheet.CsvSpreadsheetStudioUi
 import com.filevista.app.ui.viewer.spreadsheet.WorkbookSpreadsheetStudioUi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @Composable
 fun FilePreviewScreen(
@@ -72,9 +103,134 @@ fun FilePreviewScreen(
     onToggleFavorite: (() -> Unit)? = null,
     onOpenAnotherFile: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val downloadManager = remember(context) {
+        FileDownloadManager(context.applicationContext.contentResolver)
+    }
+    val downloadState by downloadManager.state.collectAsState()
+
+    DisposableEffect(downloadManager) {
+        onDispose { downloadManager.cancel() }
+    }
+
     val file by viewModel.currentFile.collectAsState()
     val state by viewModel.state.collectAsState()
     val isPaging by viewModel.isPaging.collectAsState()
+
+    val saveDocumentLauncher = rememberLauncherForActivityResult(
+        contract = DynamicSaveDocumentContract()
+    ) { destinationUri ->
+        if (destinationUri != null) {
+            coroutineScope.launch {
+                try {
+                    downloadManager.saveToUri(
+                        sourceUri = Uri.parse(file.uriString),
+                        destinationUri = destinationUri,
+                        fileName = file.name,
+                        expectedSizeBytes = file.sizeBytes
+                    )
+                } catch (_: CancellationException) {
+                    // Cancelled state is emitted by FileDownloadManager.
+                }
+            }
+        }
+    }
+
+    val launchSaveAsPicker: () -> Unit = {
+        val mime = file.mimeType?.takeIf { it.isNotBlank() }
+            ?: file.fileType.mimeType.ifBlank { "*/*" }
+        try {
+            saveDocumentLauncher.launch(file.name to mime)
+        } catch (_: ActivityNotFoundException) {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("No folder picker is available on this device.")
+            }
+        }
+    }
+
+    val saveToDownloadsOrFallback: () -> Unit = {
+        if (downloadState is DownloadState.InProgress) {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("A file save is already in progress.")
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            coroutineScope.launch {
+                try {
+                    downloadManager.saveToDownloads(
+                        sourceUri = Uri.parse(file.uriString),
+                        fileName = file.name,
+                        mimeType = file.mimeType ?: file.fileType.mimeType,
+                        expectedSizeBytes = file.sizeBytes
+                    )
+                } catch (_: CancellationException) {
+                    // Cancelled state is emitted by FileDownloadManager.
+                }
+            }
+        } else {
+            launchSaveAsPicker()
+        }
+    }
+
+    val openWithAnotherApp: () -> Unit = {
+        val uri = runCatching { Uri.parse(file.uriString) }.getOrNull()
+        if (uri == null) {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Unable to open this file externally.")
+            }
+        } else {
+            val mime = file.mimeType?.takeIf { it.isNotBlank() }
+                ?: file.fileType.mimeType.ifBlank { "*/*" }
+            val externalIntent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val chooser = Intent.createChooser(externalIntent, "Open with")
+            try {
+                context.startActivity(chooser)
+            } catch (_: ActivityNotFoundException) {
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar("No app installed on this device can open this file.")
+                }
+            } catch (_: SecurityException) {
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(FileDownloadManager.ACCESS_EXPIRED_MESSAGE)
+                }
+            } catch (_: RuntimeException) {
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar("Unable to launch an external viewer for this file.")
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(downloadState) {
+        when (val result = downloadState) {
+            is DownloadState.Success -> {
+                snackbarHostState.showSnackbar(
+                    message = "Saved \"${result.savedName}\" to ${result.destinationLabel}.",
+                    duration = SnackbarDuration.Short
+                )
+                downloadManager.resetState()
+            }
+            DownloadState.Cancelled -> {
+                snackbarHostState.showSnackbar(
+                    message = "Save cancelled.",
+                    duration = SnackbarDuration.Short
+                )
+                downloadManager.resetState()
+            }
+            is DownloadState.Error -> {
+                snackbarHostState.showSnackbar(
+                    message = result.message,
+                    duration = SnackbarDuration.Long
+                )
+                downloadManager.resetState()
+            }
+            DownloadState.Idle,
+            is DownloadState.InProgress -> Unit
+        }
+    }
 
     val readyContent = (state as? PreviewUiState.Ready)?.content
     val zoomKey = when (readyContent) {
@@ -83,6 +239,7 @@ fun FilePreviewScreen(
     }
     var zoom by rememberSaveable(zoomKey) { mutableFloatStateOf(1f) }
     var showInfo by rememberSaveable { mutableStateOf(false) }
+    var saveMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var immersiveChromeVisible by rememberSaveable(file.uriString) { mutableStateOf(true) }
     var docSearchOpen by rememberSaveable(file.uriString) { mutableStateOf(false) }
     var docSettingsOpen by rememberSaveable(file.uriString) { mutableStateOf(false) }
@@ -104,86 +261,171 @@ fun FilePreviewScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag(TestTags.PREVIEW_SCREEN),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             AnimatedVisibility(
                 visible = !(isImageStudio || isPdfStudio) || immersiveChromeVisible,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
-                StudioTopBar(
-                    title = file.name,
-                    badgeText = extension,
-                    badgeColor = file.fileType.studioCategory.badgeColor(),
-                    subtitle = "${file.formattedSize} · ${file.formattedDate}",
-                    onBack = onBack,
-                    backButtonTestTag = TestTags.PREVIEW_BACK_BUTTON,
-                    actions = {
-                        if (isReflowableDocStudio) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    StudioTopBar(
+                        title = file.name,
+                        badgeText = extension,
+                        badgeColor = file.fileType.studioCategory.badgeColor(),
+                        subtitle = "${file.formattedSize} · ${file.formattedDate}",
+                        onBack = onBack,
+                        backButtonTestTag = TestTags.PREVIEW_BACK_BUTTON,
+                        actions = {
+                            if (isReflowableDocStudio) {
+                                IconButton(
+                                    onClick = { docSearchOpen = !docSearchOpen }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = "Search document"
+                                    )
+                                }
+                                TextButton(onClick = { docSettingsOpen = true }) {
+                                    Text(
+                                        text = "Aa",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            } else if (isSpreadsheetStudio) {
+                                IconButton(
+                                    onClick = { sheetSearchOpen = !sheetSearchOpen }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = "Search spreadsheet"
+                                    )
+                                }
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = { saveMenuExpanded = true },
+                                    enabled = downloadState !is DownloadState.InProgress
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Download,
+                                        contentDescription = "Save file"
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = saveMenuExpanded,
+                                    onDismissRequest = { saveMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Save to Downloads") },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Download, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            saveMenuExpanded = false
+                                            saveToDownloadsOrFallback()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Choose Folder…") },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.FolderOpen, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            saveMenuExpanded = false
+                                            launchSaveAsPicker()
+                                        }
+                                    )
+                                }
+                            }
+                            // Phase 6B-2 (S1-A): the editor rejects files above 2 MB, so the
+                            // Edit action is hidden for larger files (unknown size, e.g. -1 or
+                            // 0, keeps Edit available and lets the editor report precisely).
+                            if (file.fileType.canEdit && file.sizeBytes <= MAX_EDITABLE_FILE_BYTES) {
+                                TextButton(
+                                    onClick = onEdit,
+                                    modifier = Modifier.testTag(TestTags.PREVIEW_EDIT_BUTTON)
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = null)
+                                    Text(" ${stringResource(R.string.action_edit)}")
+                                }
+                            }
+                            if (onToggleFavorite != null) {
+                                IconButton(
+                                    onClick = onToggleFavorite,
+                                    modifier = Modifier.testTag(TestTags.PREVIEW_FAVORITE_BUTTON)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                        contentDescription = stringResource(
+                                            if (isFavorite) R.string.cd_remove_favorite else R.string.cd_add_favorite
+                                        ),
+                                        tint = if (isFavorite) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                            }
                             IconButton(
-                                onClick = { docSearchOpen = !docSearchOpen }
+                                onClick = { showInfo = true },
+                                modifier = Modifier.testTag(TestTags.PREVIEW_INFO_BUTTON)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Search,
-                                    contentDescription = "Search document"
-                                )
-                            }
-                            TextButton(onClick = { docSettingsOpen = true }) {
-                                Text(
-                                    text = "Aa",
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        } else if (isSpreadsheetStudio) {
-                            IconButton(
-                                onClick = { sheetSearchOpen = !sheetSearchOpen }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Search,
-                                    contentDescription = "Search spreadsheet"
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = stringResource(R.string.cd_file_info)
                                 )
                             }
                         }
-                        // Phase 6B-2 (S1-A): the editor rejects files above 2 MB, so the
-                        // Edit action is hidden for larger files (unknown size, e.g. -1 or
-                        // 0, keeps Edit available and lets the editor report precisely).
-                        if (file.fileType.canEdit && file.sizeBytes <= MAX_EDITABLE_FILE_BYTES) {
-                            TextButton(
-                                onClick = onEdit,
-                                modifier = Modifier.testTag(TestTags.PREVIEW_EDIT_BUTTON)
-                            ) {
-                                Icon(Icons.Default.Edit, contentDescription = null)
-                                Text(" ${stringResource(R.string.action_edit)}")
-                            }
-                        }
-                        if (onToggleFavorite != null) {
-                            IconButton(
-                                onClick = onToggleFavorite,
-                                modifier = Modifier.testTag(TestTags.PREVIEW_FAVORITE_BUTTON)
-                            ) {
-                                Icon(
-                                    imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                    contentDescription = stringResource(
-                                        if (isFavorite) R.string.cd_remove_favorite else R.string.cd_add_favorite
-                                    ),
-                                    tint = if (isFavorite) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { showInfo = true },
-                            modifier = Modifier.testTag(TestTags.PREVIEW_INFO_BUTTON)
+                    )
+                    val activeDownload = downloadState as? DownloadState.InProgress
+                    if (activeDownload != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(FileVistaTheme.colors.chromeSurface)
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Info,
-                                contentDescription = stringResource(R.string.cd_file_info)
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val copiedLabel = FileItem.formatFileSize(activeDownload.bytesCopied)
+                                val totalLabel = if (activeDownload.totalBytes > 0L) {
+                                    " / ${FileItem.formatFileSize(activeDownload.totalBytes)}"
+                                } else {
+                                    ""
+                                }
+                                Text(
+                                    text = "Saving ${activeDownload.fileName} · $copiedLabel$totalLabel",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                TextButton(onClick = downloadManager::cancel) {
+                                    Text("Cancel")
+                                }
+                            }
+                            if (activeDownload.totalBytes > 0L) {
+                                val progress = (activeDownload.bytesCopied.toFloat() / activeDownload.totalBytes.toFloat())
+                                    .coerceIn(0f, 1f)
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
                         }
+                        HorizontalDivider(thickness = 1.dp, color = FileVistaTheme.colors.borderHairline)
                     }
-                )
+                }
             }
         }
     ) { padding ->
@@ -197,8 +439,6 @@ fun FilePreviewScreen(
                 }
             },
             transitionSpec = {
-                // Phase 7B: Loading/Error to or from any state is an instant swap; a fade
-                // leaves the spinner/text and the next screen overlapping mid-transition.
                 val involvesTransientState =
                     initialState is PreviewUiState.Loading ||
                         initialState is PreviewUiState.Error ||
@@ -245,7 +485,9 @@ fun FilePreviewScreen(
                         fileExtension = extension,
                         fileSizeBytes = file.sizeBytes,
                         mimeType = file.mimeType,
-                        onOpenAnotherFile = onOpenAnotherFile
+                        onOpenAnotherFile = onOpenAnotherFile,
+                        onSaveToDevice = saveToDownloadsOrFallback,
+                        onOpenWithOtherApp = openWithAnotherApp
                     )
                 }
                 is PreviewUiState.Ready -> {
@@ -351,5 +593,20 @@ fun FilePreviewScreen(
 
     if (showInfo && !isImageStudio) {
         FileDetailsDialog(file = file, onDismiss = { showInfo = false })
+    }
+}
+
+private class DynamicSaveDocumentContract :
+    ActivityResultContract<Pair<String, String>, Uri?>() {
+    override fun createIntent(context: Context, input: Pair<String, String>): Intent {
+        val (suggestedName, mimeType) = input
+        return Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(mimeType.ifBlank { "*/*" })
+            .putExtra(Intent.EXTRA_TITLE, suggestedName)
+    }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? {
+        return intent.takeIf { resultCode == Activity.RESULT_OK }?.data
     }
 }

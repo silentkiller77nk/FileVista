@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -179,7 +181,9 @@ fun ViewerErrorState(
     fileExtension: String = "",
     fileSizeBytes: Long = -1L,
     mimeType: String? = null,
-    onOpenAnotherFile: (() -> Unit)? = null
+    onOpenAnotherFile: (() -> Unit)? = null,
+    onSaveToDevice: (() -> Unit)? = null,
+    onOpenWithOtherApp: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -241,13 +245,68 @@ fun ViewerErrorState(
             modifier = Modifier.size(44.dp)
         )
         Spacer(modifier = Modifier.height(12.dp))
+        if (errorKind == PreviewErrorKind.UNSUPPORTED) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = FileVistaTheme.colors.paperSurface,
+                border = BorderStroke(1.dp, FileVistaTheme.colors.borderHairline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = fileName.ifBlank { "Shared File" },
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val sizeLabel = remember(fileSizeBytes) {
+                        com.filevista.app.data.model.FileItem.formatFileSize(fileSizeBytes)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = tint.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = normalizedExt.ifBlank { "FILE" },
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = tint,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                        Text(
+                            text = sizeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
         Text(
             text = message,
             style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
             textAlign = TextAlign.Center,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
         )
-        if (guidanceHint != null) {
+        if (errorKind == PreviewErrorKind.UNSUPPORTED) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Save a local copy to your device or open this file with another installed app.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        } else if (guidanceHint != null) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = guidanceHint,
@@ -257,7 +316,43 @@ fun ViewerErrorState(
             )
         }
         Spacer(modifier = Modifier.height(20.dp))
-        if (isRetryable) {
+        if (errorKind == PreviewErrorKind.UNSUPPORTED) {
+            if (onSaveToDevice != null) {
+                Button(
+                    onClick = onSaveToDevice,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Save to Device")
+                }
+            }
+            if (onOpenWithOtherApp != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onOpenWithOtherApp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Open with Another App")
+                }
+            }
+            if (onOpenAnotherFile != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                TextButton(onClick = onOpenAnotherFile) {
+                    Text("Open Another File")
+                }
+            }
+        } else if (isRetryable) {
             Button(
                 onClick = onRetry,
                 modifier = Modifier.testTag(TestTags.PREVIEW_RETRY_BUTTON)
