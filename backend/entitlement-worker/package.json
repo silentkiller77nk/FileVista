@@ -1,0 +1,15 @@
+{
+  "name": "filevista-entitlement-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-cost Cloudflare Workers + D1 subscription verification and RTDN webhook service for FileVista.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/entitlement.test.mjs",
+    "db:migrate:local": "wrangler d1 migrations apply filevista-entitlements --local",
+    "db:migrate:remote": "wrangler d1 migrations apply filevista-entitlements --remote"
+  }
+}
