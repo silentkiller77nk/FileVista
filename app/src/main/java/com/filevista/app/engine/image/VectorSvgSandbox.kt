@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.util.AndroidRuntimeException
+import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -60,30 +61,63 @@ object VectorSvgSandbox {
      */
     fun sanitizeSvg(rawSvg: String): String {
         var cleaned = rawSvg.removePrefix("\uFEFF")
-        cleaned = DOCTYPE_OR_ENTITY_REGEX.replace(cleaned, "")
-        cleaned = SCRIPT_BLOCK_REGEX.replace(cleaned, "")
-        cleaned = SCRIPT_SELF_CLOSING_REGEX.replace(cleaned, "")
-        cleaned = FOREIGN_OBJECT_BLOCK_REGEX.replace(cleaned, "")
-        cleaned = EVENT_HANDLER_ATTR_REGEX.replace(cleaned, "")
+        // Fast literal prechecks skip regex scans on clean multi-megabyte vector artwork.
+        if (cleaned.contains("<!doctype", ignoreCase = true) ||
+            cleaned.contains("<!entity", ignoreCase = true)
+        ) {
+            cleaned = DOCTYPE_OR_ENTITY_REGEX.replace(cleaned, "")
+        }
+        if (cleaned.contains("<script", ignoreCase = true)) {
+            cleaned = SCRIPT_BLOCK_REGEX.replace(cleaned, "")
+            cleaned = SCRIPT_SELF_CLOSING_REGEX.replace(cleaned, "")
+        }
+        if (cleaned.contains("<foreignobject", ignoreCase = true)) {
+            cleaned = FOREIGN_OBJECT_BLOCK_REGEX.replace(cleaned, "")
+        }
+        if (containsEventHandlerCandidate(cleaned)) {
+            cleaned = EVENT_HANDLER_ATTR_REGEX.replace(cleaned, "")
+        }
 
-        cleaned = HREF_ATTR_REGEX.replace(cleaned) { match ->
-            val prefix = match.groupValues[1]
-            val value = match.groupValues[2].ifEmpty { match.groupValues[3] }.trim()
-            if (isSafeSvgUri(value)) {
-                match.value
-            } else {
-                """${prefix}""""
+        if (cleaned.contains("href", ignoreCase = true) ||
+            cleaned.contains("src", ignoreCase = true)
+        ) {
+            cleaned = HREF_ATTR_REGEX.replace(cleaned) { match ->
+                val prefix = match.groupValues[1]
+                val value = match.groupValues[2].ifEmpty { match.groupValues[3] }.trim()
+                if (isSafeSvgUri(value)) {
+                    match.value
+                } else {
+                    """${prefix}""""
+                }
             }
         }
 
-        cleaned = CSS_URL_REGEX.replace(cleaned) { match ->
-            val rawUrl = (match.groupValues[1].ifEmpty {
-                match.groupValues[2].ifEmpty { match.groupValues[3] }
-            }).trim()
-            if (isSafeSvgUri(rawUrl)) match.value else "none"
+        if (cleaned.contains("url(", ignoreCase = true)) {
+            cleaned = CSS_URL_REGEX.replace(cleaned) { match ->
+                val rawUrl = (match.groupValues[1].ifEmpty {
+                    match.groupValues[2].ifEmpty { match.groupValues[3] }
+                }).trim()
+                if (isSafeSvgUri(rawUrl)) match.value else "none"
+            }
         }
 
         return cleaned
+    }
+
+    private fun containsEventHandlerCandidate(source: String): Boolean {
+        val limit = source.length - 4
+        var i = 0
+        while (i < limit) {
+            if (source[i].isWhitespace() &&
+                (source[i + 1] == 'o' || source[i + 1] == 'O') &&
+                (source[i + 2] == 'n' || source[i + 2] == 'N') &&
+                (source[i + 3] in 'a'..'z' || source[i + 3] in 'A'..'Z')
+            ) {
+                return true
+            }
+            i++
+        }
+        return false
     }
 
     /**
@@ -118,16 +152,11 @@ html, body {
   width: 100%;
   height: 100%;
   background: transparent;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: auto;
+  overflow: hidden;
 }
 svg {
-  max-width: 100%;
-  max-height: 100%;
-  width: auto;
-  height: auto;
+  width: 100%;
+  height: 100%;
   display: block;
 }
 </style>
@@ -159,6 +188,10 @@ $sanitizedSvg
      */
     @SuppressLint("SetJavaScriptEnabled")
     fun configureHardenedWebView(webView: WebView) {
+        webView.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
         webView.setBackgroundColor(Color.TRANSPARENT)
         webView.settings.apply {
             javaScriptEnabled = false
@@ -172,8 +205,8 @@ $sanitizedSvg
             builtInZoomControls = true
             displayZoomControls = false
             setSupportZoom(true)
-            loadWithOverviewMode = true
-            useWideViewPort = true
+            loadWithOverviewMode = false
+            useWideViewPort = false
         }
         webView.webViewClient = object : WebViewClient() {
             // WHY: Unconditionally returning true blocks every link/intent launch

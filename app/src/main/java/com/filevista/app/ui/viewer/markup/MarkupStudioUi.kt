@@ -125,19 +125,37 @@ fun HtmlStudioUi(
             if (content.truncated) {
                 TruncationStrip("Large HTML file: showing the first 2 MB.")
             }
-            val wrappedHtml = remember(rawHtml, isDarkTheme) {
-                OfflineHtmlSandbox.wrapOfflineHtml(rawHtml, isDarkTheme)
+            val wrappedHtml by produceState<String?>(
+                initialValue = null,
+                key1 = rawHtml,
+                key2 = isDarkTheme
+            ) {
+                value = withContext(Dispatchers.Default) {
+                    OfflineHtmlSandbox.wrapOfflineHtml(rawHtml, isDarkTheme)
+                }
             }
-            SandboxedHtmlWebView(
-                html = wrappedHtml,
-                onWebViewUnavailable = {
-                    webViewUnavailable = true
-                    mode = HtmlViewMode.SOURCE
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            )
+            val preparedHtml = wrappedHtml
+            if (preparedHtml == null) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = FileVistaTheme.colors.primaryAccent)
+                }
+            } else {
+                SandboxedHtmlWebView(
+                    html = preparedHtml,
+                    onWebViewUnavailable = {
+                        webViewUnavailable = true
+                        mode = HtmlViewMode.SOURCE
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+            }
         } else {
             if (webViewUnavailable) {
                 TruncationStrip("WebView is temporarily unavailable on this device — showing Source view.")

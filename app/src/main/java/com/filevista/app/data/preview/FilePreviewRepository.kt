@@ -24,7 +24,7 @@ import com.filevista.app.engine.document.OdtParser
 import com.filevista.app.engine.document.RtfParser
 import com.filevista.app.engine.image.ImageTechMetadata
 import com.filevista.app.engine.image.VectorSvgSandbox
-import com.filevista.app.engine.image.extractExifMetadata
+import com.filevista.app.engine.image.formatExposureTime
 import com.filevista.app.engine.image.formatMegapixels
 import com.filevista.app.engine.presentation.LegacyPptParser
 import com.filevista.app.engine.presentation.OdpParser
@@ -293,9 +293,9 @@ class FilePreviewRepository(
             page.render(renderBuffer, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
             // WHY: PdfRenderer requires ARGB_8888 as its native render target (passing RGB_565
             // throws IllegalArgumentException: Unsupported pixel format). Converting the opaque
-            // white-backed page to RGB_565 halves retained RAM (~26.2 MB -> ~13.1 MB at the
-            // 6.55 MP cap; ~7.7 MB -> ~3.9 MB for US Letter) so the 28 MB ByteBudgetLruCache
-            // comfortably holds prev + current + next without thrashing on every page turn.
+            // white-backed page to RGB_565 halves retained RAM (~16.8 MB -> ~8.4 MB at the
+            // 4.19 MP cap; ~4.5 MB -> ~2.3 MB for A4 at 1.5x) so the 28 MB ByteBudgetLruCache
+            // holds 3 full pages smoothly without thrashing on every page turn.
             val stored = try {
                 renderBuffer.copy(Bitmap.Config.RGB_565, false)
             } catch (_: OutOfMemoryError) {
@@ -670,31 +670,66 @@ class FilePreviewRepository(
         val formatLabel = extension.uppercase(Locale.ROOT)
             .ifBlank { FileType.fromMimeType(normalizedMime).displayName }
 
-        val orientation = if (checkExif) {
+        var orientationDegrees = 0
+        var isFlipped = false
+        var cameraMakeModel: String? = null
+        var dateTaken: String? = null
+        var iso: String? = null
+        var aperture: String? = null
+        var exposureTime: String? = null
+
+        if (checkExif) {
+            // Single SAF stream pass extracts orientation and camera EXIF fields together.
             runCatching {
                 openSizeLimitedImageStream(uri).use { input ->
                     val exif = ExifInterface(input)
-                    exif.rotationDegrees to exif.isFlipped
+                    orientationDegrees = exif.rotationDegrees
+                    isFlipped = exif.isFlipped
+                    val make = exif.getAttribute(ExifInterface.TAG_MAKE)?.trim().orEmpty()
+                    val model = exif.getAttribute(ExifInterface.TAG_MODEL)?.trim().orEmpty()
+                    cameraMakeModel = when {
+                        model.isNotEmpty() && make.isNotEmpty() &&
+                            model.startsWith(make, ignoreCase = true) -> model
+                        make.isNotEmpty() && model.isNotEmpty() -> "$make $model"
+                        model.isNotEmpty() -> model
+                        make.isNotEmpty() -> make
+                        else -> null
+                    }
+                    dateTaken = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: exif.getAttribute(ExifInterface.TAG_DATETIME)?.takeIf { it.isNotBlank() }
+                    iso = exif.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { "ISO $it" }
+                    aperture = exif.getAttribute(ExifInterface.TAG_F_NUMBER)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { raw ->
+                            val f = raw.toDoubleOrNull()
+                            if (f != null) String.format(Locale.US, "f/%.1f", f) else "f/$raw"
+                        }
+                    exposureTime = formatExposureTime(exif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME))
                 }
             }.getOrElse { error ->
-                if (error is IOException || error is RuntimeException) 0 to false else throw error
+                if (error !is IOException && error !is RuntimeException) throw error
             }
-        } else {
-            0 to false
         }
 
-        val techMetadata = extractExifMetadata(
-            contentResolver = contentResolver,
-            uri = uri,
-            width = bounds.outWidth,
-            height = bounds.outHeight,
+        val techMetadata = ImageTechMetadata(
+            originalWidth = bounds.outWidth.coerceAtLeast(0),
+            originalHeight = bounds.outHeight.coerceAtLeast(0),
+            megapixels = formatMegapixels(bounds.outWidth, bounds.outHeight),
             formatLabel = formatLabel,
-            fileSizeBytes = sizeBytes,
             colorSpaceLabel = colorSpaceLabel,
+            fileSizeBytes = sizeBytes,
+            orientationDegrees = orientationDegrees,
+            cameraMakeModel = cameraMakeModel,
+            dateTaken = dateTaken,
+            iso = iso,
+            aperture = aperture,
+            exposureTime = exposureTime,
             isAnimated = animated,
-            supportsLosslessRegionDecode = supportsRegionDecode,
-            readExif = checkExif
-        ).copy(orientationDegrees = orientation.first)
+            supportsLosslessRegionDecode = supportsRegionDecode
+        )
 
         val options = BitmapFactory.Options().apply {
             inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight)
@@ -704,7 +739,7 @@ class FilePreviewRepository(
             BitmapFactory.decodeStream(stream, null, options)
         } ?: throw IOException("Unable to decode this image.")
 
-        if (orientation.first == 0 && !orientation.second) {
+        if (orientationDegrees == 0 && !isFlipped) {
             return PreviewContent.Image(
                 bitmap = decoded,
                 animated = animated,
@@ -715,8 +750,8 @@ class FilePreviewRepository(
         }
 
         val matrix = Matrix().apply {
-            if (orientation.second) postScale(-1f, 1f)
-            if (orientation.first != 0) postRotate(orientation.first.toFloat())
+            if (isFlipped) postScale(-1f, 1f)
+            if (orientationDegrees != 0) postRotate(orientationDegrees.toFloat())
         }
         val corrected = try {
             Bitmap.createBitmap(
@@ -740,7 +775,7 @@ class FilePreviewRepository(
             animated = animated,
             sourceUri = uri.toString(),
             metadata = techMetadata,
-            isFlipped = orientation.second
+            isFlipped = isFlipped
         )
     }
 
@@ -844,9 +879,8 @@ class FilePreviewRepository(
 
         val sanitizedSvg = VectorSvgSandbox.sanitizeSvg(rawSvg)
         val offlineHtml = VectorSvgSandbox.wrapInOfflineHtml(sanitizedSvg)
-        val primitiveCount = countSvgPrimitiveTags(bounded.bytes)
         val canRasterizeSimple = bounded.bytes.size <= VectorSvgSandbox.MAX_SVG_SIMPLE_RASTER_BYTES &&
-            primitiveCount <= VectorSvgSandbox.MAX_SVG_SIMPLE_PRIMITIVE_TAGS
+            countSvgPrimitiveTags(bounded.bytes) <= VectorSvgSandbox.MAX_SVG_SIMPLE_PRIMITIVE_TAGS
 
         val (parsedW, parsedH) = VectorSvgSandbox.parseDimensions(sanitizedSvg)
         if (!canRasterizeSimple) {
@@ -982,9 +1016,9 @@ class FilePreviewRepository(
         private const val MAX_IMAGE_BYTES = 32 * 1024 * 1024
         private const val MAX_OOXML_FILE_BYTES = 25L * 1024 * 1024
         private const val MAX_RTF_FILE_BYTES = 10L * 1024 * 1024
-        private const val PDF_TARGET_RENDER_SCALE = 2.0f
-        private const val MAX_PDF_RENDER_DIMENSION = 2560
-        private const val MAX_PDF_BITMAP_PIXELS = 6_553_600L
+        private const val PDF_TARGET_RENDER_SCALE = 1.5f
+        private const val MAX_PDF_RENDER_DIMENSION = 2048
+        private const val MAX_PDF_BITMAP_PIXELS = 4_194_304L
         private const val MAX_RENDER_DIMENSION = 2048
         private const val MAX_BITMAP_PIXELS = 4_194_304L
         private const val MAX_CSV_ROWS = 200

@@ -695,9 +695,15 @@ private fun SandboxedSvgView(
     }
 
     AndroidView(
-        modifier = modifier.graphicsLayer {
-            rotationZ = rotationDegrees.toFloat()
-        },
+        modifier = modifier
+            .fillMaxSize()
+            .then(
+                if (rotationDegrees != 0) {
+                    Modifier.graphicsLayer { rotationZ = rotationDegrees.toFloat() }
+                } else {
+                    Modifier
+                }
+            ),
         factory = {
             VectorSvgSandbox.loadSandboxedHtml(webView, sanitizedHtml)
             webView.tag = sanitizedHtml

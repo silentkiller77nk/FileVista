@@ -134,6 +134,7 @@ private fun analyzeLogLines(source: String): LogLineAnalysis {
 }
 
 private const val MAX_EDITOR_LINE_CHARS = 10_000
+private const val SYNC_LINE_GUARD_MAX_BYTES = 256 * 1024
 
 private sealed interface LineGuardState {
     data object Checking : LineGuardState
@@ -234,11 +235,18 @@ fun CodeStudioUi(
         }
     }
 
+    val syncLineGuard = remember(displayedSource) {
+        if (displayedSource.length <= SYNC_LINE_GUARD_MAX_BYTES) {
+            inspectAndTruncateLongLines(displayedSource)
+        } else {
+            null
+        }
+    }
     val lineGuardState by produceState<LineGuardState>(
-        initialValue = LineGuardState.Checking,
+        initialValue = syncLineGuard ?: LineGuardState.Checking,
         key1 = displayedSource
     ) {
-        value = withContext(Dispatchers.Default) {
+        value = syncLineGuard ?: withContext(Dispatchers.Default) {
             inspectAndTruncateLongLines(displayedSource)
         }
     }

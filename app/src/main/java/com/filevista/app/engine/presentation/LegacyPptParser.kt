@@ -20,6 +20,7 @@ object LegacyPptParser {
     private const val INVALID_MESSAGE = "Invalid or corrupted PPT file."
 
     private const val REC_SLIDE_CONTAINER = 0x03EE       // 1006
+    private const val REC_PP_DRAWING = 0x040C            // 1036 (Escher drawing container)
     private const val REC_NOTES_CONTAINER = 0x03F0       // 1008
     private const val REC_NOTES_ATOM = 0x03F1            // 1009
     private const val REC_SLIDE_PERSIST_ATOM = 0x03F3    // 1011
@@ -118,7 +119,7 @@ object LegacyPptParser {
             val dataStartLong = recStart.toLong() + 8L
             val dataEndLong = dataStartLong + recLenLong
             val dataStart = dataStartLong.toInt()
-            val isContainer = recVer == 0x0F
+            val isContainer = recVer == 0x0F || recType == REC_PP_DRAWING
             val dataEnd = if (dataEndLong < dataStartLong || dataEndLong > frame.end.toLong()) {
                 if (isContainer) {
                     // Real-world PPT files saved with incremental edits can slightly overshoot
@@ -221,6 +222,7 @@ object LegacyPptParser {
             nonEmptySlideContainers.isNotEmpty() -> nonEmptySlideContainers
             nonEmptySlideList.isNotEmpty() -> nonEmptySlideList
             topLevelFallback.isNotEmpty() -> listOf(topLevelFallback)
+            slideContainers.isNotEmpty() -> slideContainers.map { emptyList() }
             else -> emptyList()
         }
 

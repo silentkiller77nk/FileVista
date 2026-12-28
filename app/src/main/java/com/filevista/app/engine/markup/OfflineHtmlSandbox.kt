@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.util.AndroidRuntimeException
+import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -84,41 +85,82 @@ object OfflineHtmlSandbox {
      */
     fun sanitizeHtml(rawHtml: String): String {
         var cleaned = rawHtml.removePrefix("\uFEFF")
-        cleaned = SCRIPT_BLOCK_REGEX.replace(cleaned, "")
-        cleaned = SCRIPT_SELF_CLOSING_REGEX.replace(cleaned, "")
-        cleaned = IFRAME_BLOCK_REGEX.replace(cleaned, "")
-        cleaned = IFRAME_SELF_CLOSING_REGEX.replace(cleaned, "")
-        cleaned = OBJECT_BLOCK_REGEX.replace(cleaned, "")
-        cleaned = OBJECT_SELF_CLOSING_REGEX.replace(cleaned, "")
-        cleaned = APPLET_BLOCK_REGEX.replace(cleaned, "")
-        cleaned = EMBED_TAG_REGEX.replace(cleaned, "")
-        cleaned = BASE_TAG_REGEX.replace(cleaned, "")
-        cleaned = META_REFRESH_REGEX.replace(cleaned, "")
-        cleaned = META_CSP_REGEX.replace(cleaned, "")
-        cleaned = EVENT_HANDLER_ATTR_REGEX.replace(cleaned, "")
+        // Fast literal prechecks avoid scanning multi-megabyte clean HTML with every regex.
+        if (cleaned.contains("<script", ignoreCase = true)) {
+            cleaned = SCRIPT_BLOCK_REGEX.replace(cleaned, "")
+            cleaned = SCRIPT_SELF_CLOSING_REGEX.replace(cleaned, "")
+        }
+        if (cleaned.contains("<iframe", ignoreCase = true)) {
+            cleaned = IFRAME_BLOCK_REGEX.replace(cleaned, "")
+            cleaned = IFRAME_SELF_CLOSING_REGEX.replace(cleaned, "")
+        }
+        if (cleaned.contains("<object", ignoreCase = true)) {
+            cleaned = OBJECT_BLOCK_REGEX.replace(cleaned, "")
+            cleaned = OBJECT_SELF_CLOSING_REGEX.replace(cleaned, "")
+        }
+        if (cleaned.contains("<applet", ignoreCase = true)) {
+            cleaned = APPLET_BLOCK_REGEX.replace(cleaned, "")
+        }
+        if (cleaned.contains("<embed", ignoreCase = true)) {
+            cleaned = EMBED_TAG_REGEX.replace(cleaned, "")
+        }
+        if (cleaned.contains("<base", ignoreCase = true)) {
+            cleaned = BASE_TAG_REGEX.replace(cleaned, "")
+        }
+        if (cleaned.contains("http-equiv", ignoreCase = true)) {
+            cleaned = META_REFRESH_REGEX.replace(cleaned, "")
+            cleaned = META_CSP_REGEX.replace(cleaned, "")
+        }
+        if (containsEventHandlerCandidate(cleaned)) {
+            cleaned = EVENT_HANDLER_ATTR_REGEX.replace(cleaned, "")
+        }
 
-        cleaned = URI_ATTR_REGEX.replace(cleaned) { match ->
-            val prefix = match.groupValues[1]
-            val value = match.groupValues[2]
-                .ifEmpty { match.groupValues[3] }
-                .ifEmpty { match.groupValues[4] }
-                .trim()
-            if (isSafeOfflineUri(value)) {
-                match.value
-            } else {
-                """${prefix}""""
+        if (cleaned.contains("href", ignoreCase = true) ||
+            cleaned.contains("src", ignoreCase = true) ||
+            cleaned.contains("action", ignoreCase = true) ||
+            cleaned.contains("poster", ignoreCase = true)
+        ) {
+            cleaned = URI_ATTR_REGEX.replace(cleaned) { match ->
+                val prefix = match.groupValues[1]
+                val value = match.groupValues[2]
+                    .ifEmpty { match.groupValues[3] }
+                    .ifEmpty { match.groupValues[4] }
+                    .trim()
+                if (isSafeOfflineUri(value)) {
+                    match.value
+                } else {
+                    """${prefix}""""
+                }
             }
         }
 
-        cleaned = CSS_URL_REGEX.replace(cleaned) { match ->
-            val url = match.groupValues[1]
-                .ifEmpty { match.groupValues[2] }
-                .ifEmpty { match.groupValues[3] }
-                .trim()
-            if (isSafeOfflineUri(url)) match.value else "none"
+        if (cleaned.contains("url(", ignoreCase = true)) {
+            cleaned = CSS_URL_REGEX.replace(cleaned) { match ->
+                val url = match.groupValues[1]
+                    .ifEmpty { match.groupValues[2] }
+                    .ifEmpty { match.groupValues[3] }
+                    .trim()
+                if (isSafeOfflineUri(url)) match.value else "none"
+            }
         }
 
         return cleaned
+    }
+
+    private fun containsEventHandlerCandidate(source: String): Boolean {
+        val limit = source.length - 4
+        var i = 0
+        while (i < limit) {
+            if (source[i].isWhitespace() &&
+                (source[i + 1] == 'o' || source[i + 1] == 'O') &&
+                (source[i + 2] == 'n' || source[i + 2] == 'N') &&
+                (source[i + 3] in 'a'..'z' || source[i + 3] in 'A'..'Z')
+            ) {
+                return true
+            }
+            i++
+        }
+        return false
     }
 
     /**
@@ -206,6 +248,10 @@ $sanitized
      */
     @SuppressLint("SetJavaScriptEnabled")
     fun configureHardenedHtmlWebView(webView: WebView) {
+        webView.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
         webView.setBackgroundColor(Color.TRANSPARENT)
         webView.settings.apply {
             javaScriptEnabled = false

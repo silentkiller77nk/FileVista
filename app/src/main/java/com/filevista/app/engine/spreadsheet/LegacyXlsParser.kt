@@ -104,6 +104,7 @@ object LegacyXlsParser {
         var offset = 0
         var seenRecords = 0
         var firstBof = true
+        var isBiff5OrOlder = false
         while (offset.toLong() + 4L <= stream.size.toLong() && seenRecords < MAX_RECORDS) {
             val recId = readUInt16LE(stream, offset)
             val recLen = readUInt16LE(stream, offset + 2)
@@ -118,13 +119,17 @@ object LegacyXlsParser {
                 if (!isBofRecord(recId)) {
                     throw IOException(INVALID_MESSAGE)
                 }
+                if (recLen >= 2) {
+                    val biffVersion = readUInt16LE(stream, dataStart)
+                    isBiff5OrOlder = biffVersion < 0x0600
+                }
                 firstBof = false
             }
 
             when (recId) {
                 REC_FILEPASS -> throw IOException(ENCRYPTED_MESSAGE)
                 REC_BOUNDSHEET -> {
-                    parseBoundSheet(stream, dataStart, recLen)?.let { boundSheets.add(it) }
+                    parseBoundSheet(stream, dataStart, recLen, isBiff5OrOlder)?.let { boundSheets.add(it) }
                 }
                 REC_SST -> {
                     val chunks = mutableListOf(stream.copyOfRange(dataStart, dataEnd))
@@ -217,7 +222,16 @@ object LegacyXlsParser {
         }
 
         if (sheets.isEmpty()) {
-            throw IOException("This XLS workbook contains no sheets.")
+            return PreviewContent.Xlsx(
+                sheets = listOf(
+                    PreviewContent.XlsxSheet(
+                        name = "Sheet 1",
+                        rows = emptyList(),
+                        truncated = false
+                    )
+                ),
+                sheetsTruncated = false
+            )
         }
         return PreviewContent.Xlsx(sheets = sheets, sheetsTruncated = sheetsTruncated)
     }
@@ -432,13 +446,27 @@ object LegacyXlsParser {
         )
     }
 
-    private fun parseBoundSheet(stream: ByteArray, dataStart: Int, recLen: Int): BoundSheet? {
-        if (recLen < 8) return null
+    private fun parseBoundSheet(
+        stream: ByteArray,
+        dataStart: Int,
+        recLen: Int,
+        isBiff5OrOlder: Boolean
+    ): BoundSheet? {
+        if (recLen < 7) return null
         val position = readInt32LE(stream, dataStart)
         val sheetType = stream[dataStart + 5].toInt() and 0xFF
         // Only include worksheets (0x00), skip charts/macros.
         if (sheetType != 0x00) return null
         val charCount = stream[dataStart + 6].toInt() and 0xFF
+        if (isBiff5OrOlder) {
+            // BIFF5/7 BOUNDSHEET stores a 1-byte length followed directly by 8-bit chars (no flags byte).
+            val nameStartLong = dataStart.toLong() + 7L
+            val byteLenLong = charCount.toLong()
+            if (nameStartLong + byteLenLong > dataStart.toLong() + recLen.toLong()) return null
+            val name = String(stream, nameStartLong.toInt(), byteLenLong.toInt(), StandardCharsets.ISO_8859_1)
+            return BoundSheet(name = name, position = position)
+        }
+        if (recLen < 8) return null
         val flags = stream[dataStart + 7].toInt() and 0xFF
         val isUtf16 = (flags and 0x01) != 0
         val nameStartLong = dataStart.toLong() + 8L
@@ -655,17 +683,36 @@ object LegacyXlsParser {
         if (bytes.isEmpty()) {
             throw IOException("This file is empty.")
         }
-        // Reject binary garbage (NUL bytes or high control-byte ratio) before any text/CSV fallback.
-        if (containsBinaryGarbage(bytes)) {
-            throw IOException(INVALID_MESSAGE)
-        }
         val effectiveMaxSheets = maxSheets.coerceAtLeast(1)
         val effectiveMaxRows = maxRows.coerceAtLeast(1)
         val effectiveMaxCols = maxColumns.coerceAtLeast(1)
         val effectiveMaxChars = maxCellChars.coerceAtLeast(1)
 
-        val probeLen = minOf(bytes.size, 8_192)
-        val probe = String(bytes, 0, probeLen, StandardCharsets.UTF_8)
+        // Decode UTF-16LE/BE SpreadsheetML/HTML XML before binary-garbage screening so NUL bytes
+        // inherent in UTF-16 text do not cause valid Excel Unicode exports to be rejected.
+        val normalizedBytes = decodeUtf16BomToUtf8IfPresent(bytes) ?: bytes
+
+        // Support raw non-OLE2 BIFF2/3/4/5 single-sheet streams starting directly with a BOF record.
+        if (normalizedBytes === bytes && isRawBiffStream(bytes)) {
+            val sheet = parseWorksheetSubstream(
+                stream = bytes,
+                startOffset = 0,
+                sheetName = "Sheet 1",
+                sharedStrings = emptyList(),
+                maxRows = effectiveMaxRows,
+                maxColumns = effectiveMaxCols,
+                maxCellChars = effectiveMaxChars
+            )
+            return PreviewContent.Xlsx(sheets = listOf(sheet), sheetsTruncated = false)
+        }
+
+        // Reject binary garbage (NUL bytes or high control-byte ratio) before any text/CSV fallback.
+        if (containsBinaryGarbage(normalizedBytes)) {
+            throw IOException(INVALID_MESSAGE)
+        }
+
+        val probeLen = minOf(normalizedBytes.size, 8_192)
+        val probe = String(normalizedBytes, 0, probeLen, StandardCharsets.UTF_8)
             .removePrefix("\uFEFF")
             .trimStart()
         val probeLower = probe.lowercase(Locale.ROOT)
@@ -673,7 +720,7 @@ object LegacyXlsParser {
         val isSpreadsheetMl = (probeLower.startsWith("<?xml") || probeLower.startsWith("<workbook")) &&
             (probeLower.contains("<workbook") || probeLower.contains("urn:schemas-microsoft-com:office:spreadsheet") || probeLower.contains("<worksheet"))
         if (isSpreadsheetMl) {
-            return parseSpreadsheetMlXml(bytes, effectiveMaxSheets, effectiveMaxRows, effectiveMaxCols, effectiveMaxChars)
+            return parseSpreadsheetMlXml(normalizedBytes, effectiveMaxSheets, effectiveMaxRows, effectiveMaxCols, effectiveMaxChars)
         }
 
         val isHtmlTable = probeLower.startsWith("<!doctype html") ||
@@ -681,12 +728,12 @@ object LegacyXlsParser {
             probeLower.startsWith("<table") ||
             (probeLower.contains("<table") && probeLower.contains("<tr"))
         if (isHtmlTable) {
-            val source = String(bytes, StandardCharsets.UTF_8).removePrefix("\uFEFF")
+            val source = String(normalizedBytes, StandardCharsets.UTF_8).removePrefix("\uFEFF")
             return parseHtmlTableXls(source, effectiveMaxRows, effectiveMaxCols, effectiveMaxChars)
         }
 
-        if (isProbablyDelimitedText(bytes)) {
-            val source = String(bytes, StandardCharsets.UTF_8).removePrefix("\uFEFF")
+        if (isProbablyDelimitedText(normalizedBytes)) {
+            val source = String(normalizedBytes, StandardCharsets.UTF_8).removePrefix("\uFEFF")
             val parsed = parseDelimitedText(source, effectiveMaxRows, effectiveMaxCols, effectiveMaxChars)
             if (parsed.rows.isNotEmpty()) {
                 return PreviewContent.Xlsx(
@@ -834,7 +881,16 @@ object LegacyXlsParser {
         })
 
         if (sheets.isEmpty()) {
-            throw IOException("This XLS workbook contains no sheets.")
+            return PreviewContent.Xlsx(
+                sheets = listOf(
+                    PreviewContent.XlsxSheet(
+                        name = "Sheet 1",
+                        rows = emptyList(),
+                        truncated = false
+                    )
+                ),
+                sheetsTruncated = false
+            )
         }
         return PreviewContent.Xlsx(sheets = sheets, sheetsTruncated = sheetsTruncated)
     }
@@ -981,6 +1037,28 @@ object LegacyXlsParser {
             .replace(Regex("\\s+"), " ")
             .trim()
             .let { if (it.length > maxChars) it.substring(0, maxChars) else it }
+    }
+
+    private fun decodeUtf16BomToUtf8IfPresent(bytes: ByteArray): ByteArray? {
+        if (bytes.size < 2) return null
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        val charset = when {
+            b0 == 0xFF && b1 == 0xFE -> StandardCharsets.UTF_16LE
+            b0 == 0xFE && b1 == 0xFF -> StandardCharsets.UTF_16BE
+            else -> return null
+        }
+        val bodyLen = bytes.size - 2
+        val alignedLen = bodyLen - (bodyLen % 2)
+        if (alignedLen <= 0) return ByteArray(0)
+        return String(bytes, 2, alignedLen, charset).toByteArray(StandardCharsets.UTF_8)
+    }
+
+    private fun isRawBiffStream(bytes: ByteArray): Boolean {
+        if (bytes.size < 8) return false
+        val recId = readUInt16LE(bytes, 0)
+        val recLen = readUInt16LE(bytes, 2)
+        return isBofRecord(recId) && recLen in 4..64 && 4L + recLen.toLong() <= bytes.size.toLong()
     }
 
     private fun containsBinaryGarbage(bytes: ByteArray): Boolean {
