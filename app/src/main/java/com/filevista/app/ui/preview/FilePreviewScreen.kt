@@ -68,11 +68,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filevista.app.R
 import com.filevista.app.core.format.FormatCategory
+import com.filevista.app.data.billing.EntitlementState
+import com.filevista.app.data.billing.FeatureGate
+import com.filevista.app.data.billing.SubscriptionTier
 import com.filevista.app.data.model.FileItem
 import com.filevista.app.data.preview.PreviewContent
 import com.filevista.app.data.storage.DownloadState
 import com.filevista.app.data.storage.FileDownloadManager
 import com.filevista.app.ui.TestTags
+import com.filevista.app.ui.billing.PremiumUpgradeDialog
 import com.filevista.app.ui.components.MAX_EDITABLE_FILE_BYTES
 import com.filevista.app.ui.files.FileDetailsDialog
 import com.filevista.app.ui.theme.FileVistaTheme
@@ -101,7 +105,9 @@ fun FilePreviewScreen(
     modifier: Modifier = Modifier,
     isFavorite: Boolean = viewModel.file.isFavorite,
     onToggleFavorite: (() -> Unit)? = null,
-    onOpenAnotherFile: (() -> Unit)? = null
+    onOpenAnotherFile: (() -> Unit)? = null,
+    entitlement: EntitlementState = EntitlementState(),
+    onOpenPlans: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -239,6 +245,7 @@ fun FilePreviewScreen(
     }
     var zoom by rememberSaveable(zoomKey) { mutableFloatStateOf(1f) }
     var showInfo by rememberSaveable { mutableStateOf(false) }
+    var showEditorUpgradeDialog by rememberSaveable { mutableStateOf(false) }
     var saveMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var immersiveChromeVisible by rememberSaveable(file.uriString) { mutableStateOf(true) }
     var docSearchOpen by rememberSaveable(file.uriString) { mutableStateOf(false) }
@@ -343,7 +350,13 @@ fun FilePreviewScreen(
                             // 0, keeps Edit available and lets the editor report precisely).
                             if (file.fileType.canEdit && file.sizeBytes <= MAX_EDITABLE_FILE_BYTES) {
                                 TextButton(
-                                    onClick = onEdit,
+                                    onClick = {
+                                        if (onOpenPlans == null || FeatureGate.canEditFile(file.fileType, entitlement)) {
+                                            onEdit()
+                                        } else {
+                                            showEditorUpgradeDialog = true
+                                        }
+                                    },
                                     modifier = Modifier.testTag(TestTags.PREVIEW_EDIT_BUTTON)
                                 ) {
                                     Icon(Icons.Default.Edit, contentDescription = null)
@@ -593,6 +606,16 @@ fun FilePreviewScreen(
 
     if (showInfo && !isImageStudio) {
         FileDetailsDialog(file = file, onDismiss = { showInfo = false })
+    }
+
+    if (showEditorUpgradeDialog && onOpenPlans != null) {
+        PremiumUpgradeDialog(
+            requiredTier = SubscriptionTier.PERSONAL_PREMIUM,
+            title = "Personal Premium Required",
+            message = "Opening, viewing, and saving files remain 100% free. Upgrade to Personal Premium (from ₹99/month) to unlock ad-free text and code editing.",
+            onDismiss = { showEditorUpgradeDialog = false },
+            onViewPlans = onOpenPlans
+        )
     }
 }
 

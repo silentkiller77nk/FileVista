@@ -66,6 +66,7 @@ import com.filevista.app.data.model.FileCategory
 import com.filevista.app.data.model.FileItem
 import com.filevista.app.data.model.FileSortOrder
 import com.filevista.app.ui.TestTags
+import com.filevista.app.ui.billing.SafeAdBannerSlot
 import com.filevista.app.ui.components.CategoryCard
 import com.filevista.app.ui.components.FileCard
 import com.filevista.app.ui.components.HeroSection
@@ -89,7 +90,10 @@ fun HomeScreen(
     onToggleFavorite: (FileItem) -> Unit = {},
     onRemoveRecent: (FileItem) -> Unit = {},
     onClearRecent: () -> Unit = {},
-    isLibraryLoaded: Boolean = true
+    isLibraryLoaded: Boolean = true,
+    showAdBanner: Boolean = false,
+    onAdImpression: () -> Unit = {},
+    onUpgradeClick: () -> Unit = {}
 ) {
     val categories = remember {
         listOf(
@@ -448,6 +452,17 @@ fun HomeScreen(
                         onToggleFavorite = { onToggleFavorite(file) },
                         onRemove = { onRemoveRecent(file) },
                         removeContentDescription = stringResource(R.string.cd_remove_recent),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+            }
+
+            if (showAdBanner) {
+                item(key = "home_ad_slot", contentType = "ad_slot") {
+                    SafeAdBannerSlot(
+                        visible = true,
+                        onImpressionRecorded = onAdImpression,
+                        onUpgradeClick = onUpgradeClick,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }

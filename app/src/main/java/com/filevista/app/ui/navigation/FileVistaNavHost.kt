@@ -45,6 +45,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.filevista.app.R
 import com.filevista.app.data.SafFileRepository
+import com.filevista.app.data.billing.AdPlacement
+import com.filevista.app.data.billing.EntitlementStore
 import com.filevista.app.data.business.BusinessStore
 import com.filevista.app.data.editor.EditorDraftStore
 import com.filevista.app.data.editor.EditorRecoveryStore
@@ -54,6 +56,9 @@ import com.filevista.app.data.model.FileCategory
 import com.filevista.app.data.model.FileItem
 import com.filevista.app.data.model.FileType
 import com.filevista.app.data.preview.FilePreviewRepository
+import com.filevista.app.ui.billing.EntitlementViewModel
+import com.filevista.app.ui.billing.EntitlementViewModelFactory
+import com.filevista.app.ui.billing.PlansScreen
 import com.filevista.app.ui.business.BusinessDashboardScreen
 import com.filevista.app.ui.business.BusinessViewModel
 import com.filevista.app.ui.business.BusinessViewModelFactory
@@ -89,6 +94,17 @@ fun FileVistaNavHost(
     val businessStore = remember(context) {
         BusinessStore.forAppFilesDir(context.applicationContext.filesDir)
     }
+    val entitlementStore = remember(context) {
+        EntitlementStore.forAppFilesDir(context.applicationContext.filesDir)
+    }
+    val entitlementFactory = remember(entitlementStore, context) {
+        EntitlementViewModelFactory(entitlementStore, context.applicationContext)
+    }
+    val entitlementViewModel: EntitlementViewModel = viewModel(
+        key = "entitlements",
+        factory = entitlementFactory
+    )
+    val entitlementUiState by entitlementViewModel.state.collectAsState()
     val navController = rememberNavController()
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -108,10 +124,19 @@ fun FileVistaNavHost(
     val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
     val showBottomBar = currentRoute != null &&
         !currentRoute.startsWith("preview/") &&
-        !currentRoute.startsWith("editor/")
+        !currentRoute.startsWith("editor/") &&
+        currentRoute != Screen.route(Screen.Plans)
 
     LaunchedEffect(currentRoute) {
         snackbarHostState.currentSnackbarData?.dismiss()
+    }
+
+    LaunchedEffect(entitlementUiState.billingMessage) {
+        val msg = entitlementUiState.billingMessage ?: return@LaunchedEffect
+        if (currentRoute != Screen.route(Screen.Plans)) {
+            snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+            entitlementViewModel.consumeBillingMessage()
+        }
     }
 
     suspend fun reloadLists() {
@@ -425,7 +450,12 @@ fun FileVistaNavHost(
                     onToggleFavorite = toggleFavorite,
                     onRemoveRecent = removeRecentFile,
                     onClearRecent = clearRecentFiles,
-                    isLibraryLoaded = isLibraryLoaded
+                    isLibraryLoaded = isLibraryLoaded,
+                    showAdBanner = entitlementViewModel.canShowAd(AdPlacement.HOME_DASHBOARD),
+                    onAdImpression = entitlementViewModel::recordAdImpression,
+                    onUpgradeClick = {
+                        navController.navigate(Screen.route(Screen.Plans)) { launchSingleTop = true }
+                    }
                 )
             }
             composable(
@@ -449,7 +479,12 @@ fun FileVistaNavHost(
                     onFileClick = openFilePreview,
                     onToggleFavorite = toggleFavorite,
                     onRemoveRecent = removeRecentFile,
-                    onClearRecent = clearRecentFiles
+                    onClearRecent = clearRecentFiles,
+                    showAdBanner = entitlementViewModel.canShowAd(AdPlacement.FILES_BROWSER),
+                    onAdImpression = entitlementViewModel::recordAdImpression,
+                    onUpgradeClick = {
+                        navController.navigate(Screen.route(Screen.Plans)) { launchSingleTop = true }
+                    }
                 )
             }
             composable(
@@ -494,6 +529,10 @@ fun FileVistaNavHost(
                     onToggleFavorite = { toggleFavorite(previewViewModel.file) },
                     onOpenAnotherFile = {
                         launchPicker { singleDocumentPicker.launch(arrayOf("*/*")) }
+                    },
+                    entitlement = entitlementUiState.entitlement,
+                    onOpenPlans = {
+                        navController.navigate(Screen.route(Screen.Plans)) { launchSingleTop = true }
                     }
                 )
             }
@@ -573,7 +612,17 @@ fun FileVistaNavHost(
                     safRepository = repository,
                     onOpenUriInViewer = { uriString ->
                         navigateToPreview(uriString)
+                    },
+                    entitlement = entitlementUiState.entitlement,
+                    onOpenPlans = {
+                        navController.navigate(Screen.route(Screen.Plans)) { launchSingleTop = true }
                     }
+                )
+            }
+            composable(Screen.route(Screen.Plans)) {
+                PlansScreen(
+                    viewModel = entitlementViewModel,
+                    onBack = { navController.popBackStack() }
                 )
             }
             composable(Screen.route(Screen.Favorites)) {
@@ -592,7 +641,13 @@ fun FileVistaNavHost(
                     favoritesCount = favoriteFiles.size,
                     onClearRecentFiles = clearRecentFiles,
                     onClearFavorites = clearFavorites,
-                    onWipeAllData = wipeAllData
+                    onWipeAllData = wipeAllData,
+                    entitlement = entitlementUiState.entitlement,
+                    onOpenPlans = {
+                        navController.navigate(Screen.route(Screen.Plans)) { launchSingleTop = true }
+                    },
+                    onRestorePurchases = entitlementViewModel::restorePurchases,
+                    onDebugTierOverride = entitlementViewModel::setDebugTierOverride
                 )
             }
         }

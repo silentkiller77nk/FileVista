@@ -12,6 +12,7 @@ sealed class Screen {
     data class Preview(val uri: String) : Screen()
     data class Editor(val uri: String) : Screen()
     object Business : Screen()
+    object Plans : Screen()
     object Favorites : Screen()
     object Profile : Screen()
 
@@ -22,6 +23,7 @@ sealed class Screen {
             is Preview -> "preview/${Uri.encode(screen.uri)}"
             is Editor -> "editor/${Uri.encode(screen.uri)}"
             is Business -> "business"
+            is Plans -> "plans"
             is Favorites -> "favorites"
             is Profile -> "profile"
         }

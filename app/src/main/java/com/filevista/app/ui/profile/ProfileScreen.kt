@@ -29,7 +29,9 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -60,8 +62,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.filevista.app.BuildConfig
 import com.filevista.app.R
 import com.filevista.app.core.format.FormatCategory
+import com.filevista.app.data.billing.EntitlementState
+import com.filevista.app.data.billing.FeatureGate
+import com.filevista.app.data.billing.SubscriptionTier
 import com.filevista.app.data.model.FileType
 import com.filevista.app.ui.TestTags
 import com.filevista.app.ui.theme.FileVistaTheme
@@ -79,7 +85,11 @@ fun ProfileScreen(
     onClearFavorites: () -> Unit = {},
     onWipeAllData: () -> Unit = {},
     themePreference: ThemePreference = LocalThemeController.current.preference,
-    onThemePreferenceChange: (ThemePreference) -> Unit = LocalThemeController.current::updatePreference
+    onThemePreferenceChange: (ThemePreference) -> Unit = LocalThemeController.current::updatePreference,
+    entitlement: EntitlementState = EntitlementState(),
+    onOpenPlans: (() -> Unit)? = null,
+    onRestorePurchases: (() -> Unit)? = null,
+    onDebugTierOverride: ((SubscriptionTier) -> Unit)? = null
 ) {
     var showClearRecentConfirm by rememberSaveable { mutableStateOf(false) }
     var showClearFavoritesConfirm by rememberSaveable { mutableStateOf(false) }
@@ -149,6 +159,115 @@ fun ProfileScreen(
                             .weight(1f)
                             .testTag(TestTags.PROFILE_FAVORITES_COUNT)
                     )
+                }
+            }
+
+            item {
+                val currentTier = remember(entitlement) { FeatureGate.effectiveTier(entitlement) }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = extendedColors.paperSurface,
+                    border = BorderStroke(1.dp, extendedColors.borderHairline),
+                    shadowElevation = 1.dp
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.WorkspacePremium,
+                                    contentDescription = null,
+                                    tint = if (currentTier == SubscriptionTier.BUSINESS_PREMIUM) {
+                                        extendedColors.premiumGold
+                                    } else {
+                                        extendedColors.primaryAccent
+                                    }
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Subscription & Plans",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = extendedColors.primaryAccent.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = currentTier.displayName,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = extendedColors.primaryAccent,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = when (currentTier) {
+                                SubscriptionTier.FREE -> "Core viewing & saving free forever. Upgrade for ad-free editing or Business Studio."
+                                SubscriptionTier.PERSONAL_PREMIUM -> "Ad-free experience and Text/Code Editor unlocked."
+                                SubscriptionTier.BUSINESS_PREMIUM -> "All Personal & Business Studio capabilities unlocked."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (onOpenPlans != null) {
+                                Button(
+                                    onClick = onOpenPlans,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (currentTier == SubscriptionTier.FREE) "Upgrade / Plans" else "Manage Plan")
+                                }
+                            }
+                            if (onRestorePurchases != null) {
+                                OutlinedButton(
+                                    onClick = onRestorePurchases,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Restore")
+                                }
+                            }
+                        }
+                        if (BuildConfig.DEBUG && onDebugTierOverride != null) {
+                            HorizontalDivider(color = extendedColors.borderHairline)
+                            Text(
+                                text = "Developer QA Tier Preview (Debug Only)",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = extendedColors.premiumGold
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                SubscriptionTier.entries.forEach { tier ->
+                                    FilterChip(
+                                        selected = currentTier == tier,
+                                        onClick = { onDebugTierOverride(tier) },
+                                        label = {
+                                            Text(
+                                                when (tier) {
+                                                    SubscriptionTier.FREE -> "Free"
+                                                    SubscriptionTier.PERSONAL_PREMIUM -> "Personal"
+                                                    SubscriptionTier.BUSINESS_PREMIUM -> "Business"
+                                                }
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

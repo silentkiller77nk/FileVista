@@ -67,6 +67,7 @@ import com.filevista.app.data.model.FileItem
 import com.filevista.app.data.model.FileSortOrder
 import com.filevista.app.data.model.FileType
 import com.filevista.app.ui.TestTags
+import com.filevista.app.ui.billing.SafeAdBannerSlot
 import com.filevista.app.ui.components.FileCard
 import com.filevista.app.ui.components.FileGridCard
 import com.filevista.app.ui.theme.FileVistaTheme
@@ -81,7 +82,10 @@ fun FileBrowserScreen(
     modifier: Modifier = Modifier,
     onToggleFavorite: (FileItem) -> Unit = {},
     onRemoveRecent: (FileItem) -> Unit = {},
-    onClearRecent: () -> Unit = {}
+    onClearRecent: () -> Unit = {},
+    showAdBanner: Boolean = false,
+    onAdImpression: () -> Unit = {},
+    onUpgradeClick: () -> Unit = {}
 ) {
     var category by rememberSaveable(initialCategory) { mutableStateOf(initialCategory) }
     var search by rememberSaveable { mutableStateOf("") }
@@ -380,6 +384,14 @@ fun FileBrowserScreen(
                         )
                     }
                 }
+            }
+            if (showAdBanner) {
+                SafeAdBannerSlot(
+                    visible = true,
+                    onImpressionRecorded = onAdImpression,
+                    onUpgradeClick = onUpgradeClick,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
             }
         }
     }

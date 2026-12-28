@@ -76,6 +76,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filevista.app.data.SafFileRepository
+import com.filevista.app.data.billing.EntitlementState
+import com.filevista.app.data.billing.FeatureGate
+import com.filevista.app.data.billing.SubscriptionTier
 import com.filevista.app.data.business.BusinessCategory
 import com.filevista.app.data.business.BusinessDocumentRecord
 import com.filevista.app.data.business.BusinessTemplatesCatalog
@@ -86,6 +89,7 @@ import com.filevista.app.data.business.InvoiceStatus
 import com.filevista.app.data.business.ReceiptRecord
 import com.filevista.app.data.model.FileItem
 import com.filevista.app.ui.TestTags
+import com.filevista.app.ui.billing.PremiumUpgradeDialog
 import com.filevista.app.ui.theme.FileVistaTheme
 import com.filevista.app.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.Dispatchers
@@ -101,18 +105,28 @@ fun BusinessDashboardScreen(
     viewModel: BusinessViewModel,
     safRepository: SafFileRepository,
     onOpenUriInViewer: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    entitlement: EntitlementState = EntitlementState(),
+    onOpenPlans: (() -> Unit)? = null
 ) {
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val state by viewModel.state.collectAsState()
+    val hasBusinessAccess = remember(entitlement) {
+        onOpenPlans == null || FeatureGate.canUseBusinessActions(entitlement)
+    }
 
     var editingInvoice by remember { mutableStateOf<InvoiceRecord?>(null) }
     var editingReceipt by remember { mutableStateOf<ReceiptRecord?>(null) }
     var editingDocument by remember { mutableStateOf<BusinessDocumentRecord?>(null) }
     var showProfileDialog by rememberSaveable { mutableStateOf(false) }
+    var showBusinessUpgradeDialog by rememberSaveable { mutableStateOf(false) }
     var deleteConfirmTarget by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var pendingReceiptAttachCallback by remember { mutableStateOf<((String, String) -> Unit)?>(null) }
+
+    fun requireBusinessAccess(action: () -> Unit) {
+        if (hasBusinessAccess) action() else showBusinessUpgradeDialog = true
+    }
 
     val receiptFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -265,7 +279,7 @@ fun BusinessDashboardScreen(
                     ),
                     title = {
                         Column(
-                            modifier = Modifier.clickable { showProfileDialog = true }
+                            modifier = Modifier.clickable { requireBusinessAccess { showProfileDialog = true } }
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
@@ -294,7 +308,7 @@ fun BusinessDashboardScreen(
                     },
                     actions = {
                         Button(
-                            onClick = { openNewInvoice() },
+                            onClick = { requireBusinessAccess { openNewInvoice() } },
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier.padding(end = 12.dp)
@@ -314,6 +328,35 @@ fun BusinessDashboardScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            if (!hasBusinessAccess && onOpenPlans != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = extended.premiumGold.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, extended.premiumGold.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Preview mode — upgrade to Business Premium to create & export.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onOpenPlans) {
+                            Text("View Plans", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -417,7 +460,7 @@ fun BusinessDashboardScreen(
                             title = "No invoices yet",
                             description = "Create a professional A4 invoice PDF completely offline or start from a template.",
                             primaryLabel = "Create First Invoice",
-                            onPrimaryClick = { openNewInvoice() }
+                            onPrimaryClick = { requireBusinessAccess { openNewInvoice() } }
                         )
                     } else {
                         LazyColumn(
@@ -434,13 +477,15 @@ fun BusinessDashboardScreen(
                                     invoice = invoice,
                                     dateFormat = dateFormat,
                                     isExporting = state.exportingInvoiceId == invoice.id,
-                                    onEdit = { editingInvoice = invoice },
-                                    onCycleStatus = { viewModel.cycleInvoiceStatus(invoice) },
-                                    onExportPdf = { viewModel.exportInvoicePdf(invoice) },
+                                    onEdit = { requireBusinessAccess { editingInvoice = invoice } },
+                                    onCycleStatus = { requireBusinessAccess { viewModel.cycleInvoiceStatus(invoice) } },
+                                    onExportPdf = { requireBusinessAccess { viewModel.exportInvoicePdf(invoice) } },
                                     onOpenPdf = { invoice.linkedPdfUri?.let(onOpenUriInViewer) },
                                     onDelete = {
-                                        deleteConfirmTarget = "Delete ${invoice.invoiceNumber}?" to {
-                                            viewModel.deleteInvoice(invoice.id)
+                                        requireBusinessAccess {
+                                            deleteConfirmTarget = "Delete ${invoice.invoiceNumber}?" to {
+                                                viewModel.deleteInvoice(invoice.id)
+                                            }
                                         }
                                     }
                                 )
@@ -454,7 +499,7 @@ fun BusinessDashboardScreen(
                         selected = state.selectedCategoryFilter,
                         onSelect = viewModel::selectCategoryFilter,
                         trailingActionLabel = "+ Receipt",
-                        onTrailingAction = { openNewReceipt() }
+                        onTrailingAction = { requireBusinessAccess { openNewReceipt() } }
                     )
 
                     if (filteredReceipts.isEmpty()) {
@@ -463,7 +508,7 @@ fun BusinessDashboardScreen(
                             title = "No receipts logged",
                             description = "Track vendor expenses and attach receipt photos or PDFs stored locally.",
                             primaryLabel = "Add Receipt",
-                            onPrimaryClick = { openNewReceipt() }
+                            onPrimaryClick = { requireBusinessAccess { openNewReceipt() } }
                         )
                     } else {
                         LazyColumn(
@@ -479,11 +524,13 @@ fun BusinessDashboardScreen(
                                 ReceiptCard(
                                     receipt = receipt,
                                     dateFormat = dateFormat,
-                                    onEdit = { editingReceipt = receipt },
+                                    onEdit = { requireBusinessAccess { editingReceipt = receipt } },
                                     onOpenAttachment = { receipt.attachedFileUri?.let(onOpenUriInViewer) },
                                     onDelete = {
-                                        deleteConfirmTarget = "Delete receipt from ${receipt.vendorName}?" to {
-                                            viewModel.deleteReceipt(receipt.id)
+                                        requireBusinessAccess {
+                                            deleteConfirmTarget = "Delete receipt from ${receipt.vendorName}?" to {
+                                                viewModel.deleteReceipt(receipt.id)
+                                            }
                                         }
                                     }
                                 )
@@ -498,11 +545,13 @@ fun BusinessDashboardScreen(
                         onSelect = viewModel::selectCategoryFilter,
                         trailingActionLabel = "+ Add File",
                         onTrailingAction = {
-                            try {
-                                businessDocPicker.launch(arrayOf("*/*"))
-                            } catch (_: ActivityNotFoundException) {
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar("No file picker available on this device.")
+                            requireBusinessAccess {
+                                try {
+                                    businessDocPicker.launch(arrayOf("*/*"))
+                                } catch (_: ActivityNotFoundException) {
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("No file picker available on this device.")
+                                    }
                                 }
                             }
                         }
@@ -515,11 +564,13 @@ fun BusinessDashboardScreen(
                             description = "Tag contracts, quotes, tax records, and spreadsheets from your device for instant offline access.",
                             primaryLabel = "Add Business File",
                             onPrimaryClick = {
-                                try {
-                                    businessDocPicker.launch(arrayOf("*/*"))
-                                } catch (_: ActivityNotFoundException) {
-                                    coroutineScope.launch {
-                                        snackbarHostState.showSnackbar("No file picker available on this device.")
+                                requireBusinessAccess {
+                                    try {
+                                        businessDocPicker.launch(arrayOf("*/*"))
+                                    } catch (_: ActivityNotFoundException) {
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar("No file picker available on this device.")
+                                        }
                                     }
                                 }
                             }
@@ -538,10 +589,12 @@ fun BusinessDashboardScreen(
                                 BusinessDocumentCard(
                                     document = doc,
                                     onOpen = { onOpenUriInViewer(doc.fileUri) },
-                                    onEdit = { editingDocument = doc },
+                                    onEdit = { requireBusinessAccess { editingDocument = doc } },
                                     onDelete = {
-                                        deleteConfirmTarget = "Remove \"${doc.title}\" from Business Studio?" to {
-                                            viewModel.deleteDocument(doc.id)
+                                        requireBusinessAccess {
+                                            deleteConfirmTarget = "Remove \"${doc.title}\" from Business Studio?" to {
+                                                viewModel.deleteDocument(doc.id)
+                                            }
                                         }
                                     }
                                 )
@@ -617,7 +670,9 @@ fun BusinessDashboardScreen(
                                         )
                                         Button(
                                             onClick = {
-                                                editingInvoice = viewModel.createDraftFromTemplate(template)
+                                                requireBusinessAccess {
+                                                    editingInvoice = viewModel.createDraftFromTemplate(template)
+                                                }
                                             },
                                             shape = RoundedCornerShape(10.dp),
                                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
@@ -708,6 +763,16 @@ fun BusinessDashboardScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    if (showBusinessUpgradeDialog && onOpenPlans != null) {
+        PremiumUpgradeDialog(
+            requiredTier = SubscriptionTier.BUSINESS_PREMIUM,
+            title = "Business Premium Required",
+            message = "Includes all Personal Premium benefits (ad-free + Text & Code Editor) plus unlimited Invoices, Receipts, PDF generation, and Templates from ₹149/month.",
+            onDismiss = { showBusinessUpgradeDialog = false },
+            onViewPlans = onOpenPlans
         )
     }
 }

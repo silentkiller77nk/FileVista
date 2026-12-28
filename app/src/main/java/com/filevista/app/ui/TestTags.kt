@@ -12,6 +12,9 @@ object TestTags {
     // Business Studio
     const val BUSINESS_SCREEN = "business_screen"
 
+    // Plans & Subscriptions
+    const val PLANS_SCREEN = "plans_screen"
+
     // Home
     const val HOME_SCREEN = "home_screen"
     const val HOME_SEARCH_BUTTON = "home_search_button"
