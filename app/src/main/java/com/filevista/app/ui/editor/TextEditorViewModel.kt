@@ -43,14 +43,23 @@ data class TextEditorUiState(
     val lastSaveWasSaveAs: Boolean = false,
     val saveCompletedCount: Int = 0,
     val pendingBackup: PendingEditorBackup? = null,
-    val isRecoveringBackup: Boolean = false
+    val isRecoveringBackup: Boolean = false,
+    val conflictingDraftText: String? = null
+)
+
+private data class PendingDraftFlush(
+    val uriString: String,
+    val text: String,
+    val sourceSize: Long,
+    val sourceLastModified: Long
 )
 
 class TextEditorViewModel(
     file: FileItem,
     private val storage: TextEditorStorage,
     private val savedStateHandle: SavedStateHandle? = null,
-    private val draftStore: EditorDraftStore? = null
+    private val draftStore: EditorDraftStore? = null,
+    private val refreshSourceMetadata: (suspend (FileItem) -> FileItem?)? = null
 ) : ViewModel() {
     private val _state = MutableStateFlow(TextEditorUiState(file))
     val state: StateFlow<TextEditorUiState> = _state.asStateFlow()
@@ -61,7 +70,7 @@ class TextEditorViewModel(
     private var loadJob: Job? = null
     private var draftSaveJob: Job? = null
     @Volatile
-    private var pendingDraftFlush: Pair<String, String>? = null
+    private var pendingDraftFlush: PendingDraftFlush? = null
 
     init {
         val restoredMarkdownPreview = savedStateHandle?.get<Boolean>(KEY_MARKDOWN_PREVIEW) ?: false
@@ -80,40 +89,53 @@ class TextEditorViewModel(
         loadJob = viewModelScope.launch {
             _state.value = _state.value.copy(isLoading = true, isLoaded = false, errorMessage = null)
             try {
-                val (originalText, savedDraft) = withContext(Dispatchers.IO) {
-                    val loadedOriginal = storage.load(file.uriString, file.name)
-                    val diskDraft = draftStore?.readDraft(file.uriString)
-                    loadedOriginal to diskDraft
+                val (latestFile, originalText, savedDraft) = withContext(Dispatchers.IO) {
+                    val refreshedFile = try {
+                        refreshSourceMetadata?.invoke(file)
+                    } catch (_: Exception) {
+                        null
+                    } ?: file
+                    val loadedOriginal = storage.load(refreshedFile.uriString, refreshedFile.name)
+                    val diskDraft = draftStore?.readDraftWithMetadata(refreshedFile.uriString)
+                    Triple(refreshedFile, loadedOriginal, diskDraft)
                 }
-                val hasRestoredDraft = savedDraft != null && savedDraft != originalText
-                if (draftStore != null && savedDraft != null && !hasRestoredDraft) {
+                val hasDiffDraft = savedDraft != null && savedDraft.text != originalText
+                val isExternalConflict = hasDiffDraft &&
+                    EditorDraftStore.hasExternalModification(
+                        draft = savedDraft,
+                        currentSize = latestFile.sizeBytes,
+                        currentLastModified = latestFile.lastModified
+                    )
+                if (draftStore != null && savedDraft != null && !hasDiffDraft) {
                     withContext(Dispatchers.IO) {
-                        draftStore.clearDraft(file.uriString)
+                        draftStore.clearDraft(latestFile.uriString)
                     }
                 }
                 synchronized(historyLock) {
                     undoStack.clear()
                     redoStack.clear()
-                    val nextEditorState = if (hasRestoredDraft) {
-                        EditorTextState(originalText = originalText, text = savedDraft!!)
+                    val nextEditorState = if (hasDiffDraft && !isExternalConflict) {
+                        EditorTextState(originalText = originalText, text = savedDraft.text)
                     } else {
                         EditorTextState(originalText)
                     }
                     savedStateHandle?.set(KEY_HAS_DRAFT, nextEditorState.isDirty)
                     savedStateHandle?.set(KEY_MARKDOWN_PREVIEW, restoreMarkdownPreview)
                     _state.value = _state.value.copy(
+                        file = latestFile,
                         editorText = nextEditorState,
                         validation = TextEditorValidation.validate(
-                            file.name,
+                            latestFile.name,
                             nextEditorState.text,
-                            file.mimeType
+                            latestFile.mimeType
                         ),
                         isLoading = false,
                         isLoaded = true,
                         errorMessage = null,
                         markdownPreview = restoreMarkdownPreview,
                         canUndo = false,
-                        canRedo = false
+                        canRedo = false,
+                        conflictingDraftText = if (isExternalConflict) savedDraft?.text else null
                     )
                 }
             } catch (error: CancellationException) {
@@ -472,6 +494,47 @@ class TextEditorViewModel(
     }
 
     /**
+     * Restores the saved draft when the underlying source file changed externally.
+     */
+    fun restoreConflictingDraft() {
+        synchronized(historyLock) {
+            val current = _state.value
+            val draftText = current.conflictingDraftText ?: return
+            val nextEditorState = EditorTextState(
+                originalText = current.editorText.originalText,
+                text = draftText
+            )
+            undoStack.clear()
+            redoStack.clear()
+            persistDraft(nextEditorState, markdownPreview = false)
+            _state.value = current.copy(
+                editorText = nextEditorState,
+                validation = TextEditorValidation.validate(
+                    current.file.name,
+                    draftText,
+                    current.file.mimeType
+                ),
+                markdownPreview = false,
+                canUndo = false,
+                canRedo = false,
+                conflictingDraftText = null,
+                errorMessage = null
+            )
+        }
+    }
+
+    /**
+     * Keeps the freshly loaded external file contents and discards the stale draft.
+     */
+    fun loadLatestDiscardDraft() {
+        synchronized(historyLock) {
+            val current = _state.value
+            clearDraftAsync(current.file.uriString, markdownPreview = current.markdownPreview)
+            _state.value = current.copy(conflictingDraftText = null)
+        }
+    }
+
+    /**
      * Clears any persisted disk draft for the current document (e.g., when the user
      * confirms discarding unsaved edits).
      */
@@ -490,18 +553,33 @@ class TextEditorViewModel(
     }
 
     private fun persistDraft(editorState: EditorTextState, markdownPreview: Boolean) {
-        val uriString = _state.value.file.uriString
+        val activeFile = _state.value.file
+        val uriString = activeFile.uriString
         savedStateHandle?.set(KEY_MARKDOWN_PREVIEW, markdownPreview)
         savedStateHandle?.set(KEY_HAS_DRAFT, editorState.isDirty)
         val store = draftStore ?: return
         draftSaveJob?.cancel()
         val textToSave = editorState.text
         val isDirty = editorState.isDirty
-        pendingDraftFlush = if (isDirty) uriString to textToSave else null
+        pendingDraftFlush = if (isDirty) {
+            PendingDraftFlush(
+                uriString = uriString,
+                text = textToSave,
+                sourceSize = activeFile.sizeBytes,
+                sourceLastModified = activeFile.lastModified
+            )
+        } else {
+            null
+        }
         draftSaveJob = viewModelScope.launch(Dispatchers.IO) {
             if (isDirty) {
                 delay(DRAFT_SAVE_DEBOUNCE_MS)
-                store.saveDraft(uriString, textToSave)
+                store.saveDraft(
+                    uriString = uriString,
+                    text = textToSave,
+                    sourceSize = activeFile.sizeBytes,
+                    sourceLastModified = activeFile.lastModified
+                )
                 pendingDraftFlush = null
             } else {
                 store.clearDraft(uriString)
@@ -531,7 +609,12 @@ class TextEditorViewModel(
         val pending = pendingDraftFlush
         if (pending != null && draftStore != null) {
             pendingDraftFlush = null
-            draftStore.saveDraft(pending.first, pending.second)
+            draftStore.saveDraft(
+                uriString = pending.uriString,
+                text = pending.text,
+                sourceSize = pending.sourceSize,
+                sourceLastModified = pending.sourceLastModified
+            )
         }
         super.onCleared()
     }
@@ -658,14 +741,22 @@ class TextEditorViewModel(
 class TextEditorViewModelFactory(
     private val file: FileItem,
     private val storage: TextEditorStorage,
-    private val draftStore: EditorDraftStore? = null
+    private val draftStore: EditorDraftStore? = null,
+    private val refreshSourceMetadata: (suspend (FileItem) -> FileItem?)? = null
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (!modelClass.isAssignableFrom(TextEditorViewModel::class.java)) {
             throw IllegalArgumentException("Unsupported editor ViewModel type: ${modelClass.name}")
         }
         @Suppress("UNCHECKED_CAST")
-        return modelClass.cast(TextEditorViewModel(file, storage, draftStore = draftStore))
+        return modelClass.cast(
+            TextEditorViewModel(
+                file = file,
+                storage = storage,
+                draftStore = draftStore,
+                refreshSourceMetadata = refreshSourceMetadata
+            )
+        )
     }
 
     override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
@@ -678,7 +769,8 @@ class TextEditorViewModelFactory(
                 file = file,
                 storage = storage,
                 savedStateHandle = extras.createSavedStateHandle(),
-                draftStore = draftStore
+                draftStore = draftStore,
+                refreshSourceMetadata = refreshSourceMetadata
             )
         )
     }

@@ -217,21 +217,21 @@ class SafFileRepository(
             return
         }
         if (!isContentUri(uri)) return
-        try {
+        val releasedCombined = runCatching {
             resolver.releasePersistableUriPermission(
                 uri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
-        } catch (_: SecurityException) {
-            // Permission may already be revoked or read-only.
-        } catch (_: IllegalArgumentException) {
-            // URI was not persisted.
-        } catch (_: UnsupportedOperationException) {
-            // Provider does not support persistable permissions.
+        }.isSuccess
+        if (!releasedCombined) {
+            runCatching {
+                resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
         }
     }
 
     private fun persistUriPermissions(uri: Uri): Boolean {
+        if (hasPersistedAccess(uri.toString())) return true
         return try {
             resolver.takePersistableUriPermission(
                 uri,

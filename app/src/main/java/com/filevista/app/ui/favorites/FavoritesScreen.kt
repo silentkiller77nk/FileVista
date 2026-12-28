@@ -124,7 +124,11 @@ fun FavoritesScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(favorites, key = { it.uriString }) { file ->
+                items(
+                    items = favorites,
+                    key = { it.uriString },
+                    contentType = { "file_card" }
+                ) { file ->
                     FileCard(
                         file = file,
                         onClick = { onFileClick(file) },

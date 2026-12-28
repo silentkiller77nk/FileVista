@@ -2,8 +2,7 @@ package com.filevista.app.ui.preview
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -70,7 +69,8 @@ fun FilePreviewScreen(
     onEdit: () -> Unit,
     modifier: Modifier = Modifier,
     isFavorite: Boolean = viewModel.file.isFavorite,
-    onToggleFavorite: (() -> Unit)? = null
+    onToggleFavorite: (() -> Unit)? = null,
+    onOpenAnotherFile: (() -> Unit)? = null
 ) {
     val file by viewModel.currentFile.collectAsState()
     val state by viewModel.state.collectAsState()
@@ -205,9 +205,11 @@ fun FilePreviewScreen(
                         targetState is PreviewUiState.Loading ||
                         targetState is PreviewUiState.Error
                 if (involvesTransientState) {
-                    EnterTransition.None togetherWith ExitTransition.None
+                    fadeIn(animationSpec = tween(140, delayMillis = 80)) togetherWith
+                        fadeOut(animationSpec = tween(80))
                 } else {
-                    fadeIn() togetherWith fadeOut()
+                    fadeIn(animationSpec = tween(180)) togetherWith
+                        fadeOut(animationSpec = tween(120))
                 }
             },
             modifier = Modifier
@@ -238,7 +240,12 @@ fun FilePreviewScreen(
                         message = preview.message,
                         errorKind = preview.kind,
                         isRetryable = preview.isRetryable,
-                        onRetry = viewModel::retry
+                        onRetry = viewModel::retry,
+                        fileName = file.name,
+                        fileExtension = extension,
+                        fileSizeBytes = file.sizeBytes,
+                        mimeType = file.mimeType,
+                        onOpenAnotherFile = onOpenAnotherFile
                     )
                 }
                 is PreviewUiState.Ready -> {

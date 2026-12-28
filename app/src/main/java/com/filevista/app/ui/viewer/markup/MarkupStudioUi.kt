@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -64,6 +65,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.filevista.app.data.preview.PreviewContent
 import com.filevista.app.engine.markup.FlatXmlNode
 import com.filevista.app.engine.markup.OfflineHtmlSandbox
+import com.filevista.app.engine.markup.OfflineStreamWebViewClient
 import com.filevista.app.engine.markup.XmlParseResult
 import com.filevista.app.engine.markup.XmlTreeParser
 import com.filevista.app.ui.TestTags
@@ -513,11 +515,11 @@ private fun SandboxedHtmlWebView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val webView = remember(context) {
-        OfflineHtmlSandbox.createHardenedHtmlWebView(context)
+    val session = remember(context) {
+        OfflineHtmlSandbox.createStreamingHtmlWebView(context)
     }
 
-    if (webView == null) {
+    if (session == null) {
         LaunchedEffect(Unit) {
             onWebViewUnavailable()
         }
@@ -536,26 +538,60 @@ private fun SandboxedHtmlWebView(
         return
     }
 
-    DisposableEffect(webView) {
+    val (webView, streamClient) = session
+    var isRendering by remember(webView) { mutableStateOf(true) }
+    var renderVersion by remember(webView) { mutableLongStateOf(0L) }
+
+    LaunchedEffect(webView, streamClient, html) {
+        isRendering = true
+        val bytes = withContext(Dispatchers.Default) {
+            html.toByteArray(Charsets.UTF_8)
+        }
+        val nextVersion = renderVersion + 1L
+        renderVersion = nextVersion
+        streamClient.setOnRenderFinished { isRendering = false }
+        streamClient.setHtmlBytes(bytes)
+        webView.loadUrl(OfflineStreamWebViewClient.renderUrlWithVersion(nextVersion))
+    }
+
+    DisposableEffect(webView, streamClient) {
         onDispose {
+            streamClient.clear()
             webView.destroy()
         }
     }
 
-    AndroidView(
-        modifier = modifier,
-        factory = {
-            OfflineHtmlSandbox.loadSandboxedHtml(webView, html)
-            webView.tag = html
-            webView
-        },
-        update = { view ->
-            if (view.tag != html) {
-                OfflineHtmlSandbox.loadSandboxedHtml(view, html)
-                view.tag = html
+    Box(modifier = modifier) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { webView }
+        )
+        if (isRendering) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(FileVistaTheme.colors.chromeSurface)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = FileVistaTheme.colors.primaryAccent
+                    )
+                    Text(
+                        text = "Rendering HTML…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
         }
-    )
+    }
 }
 
 @Composable

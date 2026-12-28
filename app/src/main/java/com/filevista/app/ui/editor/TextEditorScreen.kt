@@ -213,6 +213,16 @@ fun TextEditorScreen(
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
+                if (state.conflictingDraftText != null) {
+                    DraftConflictBanner(
+                        actionsEnabled = !state.isSaving && !state.isRecoveringBackup,
+                        onRestoreDraft = viewModel::restoreConflictingDraft,
+                        onLoadLatest = viewModel::loadLatestDiscardDraft,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
     ) { padding ->
@@ -771,6 +781,51 @@ private fun formatByteSize(bytes: Int): String {
     } else {
         val kb = bytes / 1024.0
         String.format("%.1f KB", kb)
+    }
+}
+
+@Composable
+private fun DraftConflictBanner(
+    actionsEnabled: Boolean,
+    onRestoreDraft: () -> Unit,
+    onLoadLatest: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+        )
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = "Source file changed externally",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "A saved FileVista draft is available, but this file was updated outside the app.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onRestoreDraft,
+                    enabled = actionsEnabled,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text("Restore Draft")
+                }
+                OutlinedButton(
+                    onClick = onLoadLatest,
+                    enabled = actionsEnabled,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text("Load Latest")
+                }
+            }
+        }
     }
 }
 

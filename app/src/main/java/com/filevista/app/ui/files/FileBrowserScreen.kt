@@ -186,7 +186,11 @@ fun FileBrowserScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(categories, key = { it.name }) { fileCategory ->
+                items(
+                    items = categories,
+                    key = { it.name },
+                    contentType = { "category_chip" }
+                ) { fileCategory ->
                     FilterChip(
                         selected = category == fileCategory,
                         onClick = { category = fileCategory },
@@ -319,7 +323,11 @@ fun FileBrowserScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(filteredFiles, key = { it.uriString }) { file ->
+                    items(
+                        items = filteredFiles,
+                        key = { it.uriString },
+                        contentType = { "file_card" }
+                    ) { file ->
                         FileCard(
                             file = file,
                             onClick = { onFileClick(file) },

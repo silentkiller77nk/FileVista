@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -62,17 +63,24 @@ fun FileCard(
     onRemove: (() -> Unit)? = null,
     removeContentDescription: String? = null
 ) {
-    val extension = file.name.substringAfterLast('.', "").takeIf { it.isNotBlank() }
-        ?.uppercase() ?: file.fileType.displayName
+    val extension = remember(file.name, file.fileType) {
+        file.name.substringAfterLast('.', "").takeIf { it.isNotBlank() }
+            ?.uppercase() ?: file.fileType.displayName
+    }
+    val formattedSize = remember(file.sizeBytes) { file.formattedSize }
+    val rawDate = remember(file.lastOpened, file.lastModified) {
+        if (file.lastOpened > 0L) file.formattedLastOpened else file.formattedDate
+    }
     val dateText = if (file.lastOpened > 0L) {
-        stringResource(R.string.opened_prefix, file.formattedLastOpened)
+        stringResource(R.string.opened_prefix, rawDate)
     } else {
-        file.formattedDate
+        rawDate
     }
     val extendedColors = FileVistaTheme.colors
     val studioAccent = file.fileType.studioCategory.badgeColor()
-    val badgeBg = studioAccent.copy(alpha = 0.14f)
+    val badgeBg = remember(studioAccent) { studioAccent.copy(alpha = 0.14f) }
     val badgeIconTint = studioAccent
+    val icon = remember(file.fileType) { fileIcon(file.fileType) }
 
     Surface(
         modifier = modifier
@@ -100,7 +108,7 @@ fun FileCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = fileIcon(file.fileType),
+                    imageVector = icon,
                     contentDescription = null,
                     tint = badgeIconTint,
                     modifier = Modifier.size(22.dp)
@@ -137,7 +145,7 @@ fun FileCard(
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "${file.formattedSize} · $dateText",
+                        text = "$formattedSize · $dateText",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

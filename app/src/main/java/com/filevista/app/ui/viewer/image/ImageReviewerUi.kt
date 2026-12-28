@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -86,6 +88,7 @@ import com.filevista.app.engine.image.TileRegionMath
 import com.filevista.app.engine.image.TiledImageSession
 import com.filevista.app.engine.image.VectorSvgSandbox
 import com.filevista.app.engine.image.formatMegapixelsLabel
+import com.filevista.app.engine.markup.OfflineStreamWebViewClient
 import com.filevista.app.ui.TestTags
 import com.filevista.app.ui.theme.FileVistaTheme
 import com.filevista.app.ui.viewer.FloatingPillBar
@@ -649,11 +652,11 @@ private fun SandboxedSvgView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val webView = remember(context) {
-        VectorSvgSandbox.createHardenedWebView(context)
+    val session = remember(context) {
+        VectorSvgSandbox.createStreamingWebView(context)
     }
 
-    if (webView == null) {
+    if (session == null) {
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -688,34 +691,72 @@ private fun SandboxedSvgView(
         return
     }
 
-    DisposableEffect(webView) {
+    val (webView, streamClient) = session
+    var isRendering by remember(webView) { mutableStateOf(true) }
+    var renderVersion by remember(webView) { mutableLongStateOf(0L) }
+
+    LaunchedEffect(webView, streamClient, sanitizedHtml) {
+        isRendering = true
+        val bytes = withContext(Dispatchers.Default) {
+            sanitizedHtml.toByteArray(Charsets.UTF_8)
+        }
+        val nextVersion = renderVersion + 1L
+        renderVersion = nextVersion
+        streamClient.setOnRenderFinished { isRendering = false }
+        streamClient.setHtmlBytes(bytes)
+        webView.loadUrl(OfflineStreamWebViewClient.renderUrlWithVersion(nextVersion))
+    }
+
+    DisposableEffect(webView, streamClient) {
         onDispose {
+            streamClient.clear()
             webView.destroy()
         }
     }
 
-    AndroidView(
-        modifier = modifier
-            .fillMaxSize()
-            .then(
-                if (rotationDegrees != 0) {
-                    Modifier.graphicsLayer { rotationZ = rotationDegrees.toFloat() }
-                } else {
-                    Modifier
+    Box(modifier = modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (rotationDegrees != 0) {
+                        Modifier.graphicsLayer { rotationZ = rotationDegrees.toFloat() }
+                    } else {
+                        Modifier
+                    }
+                ),
+            factory = { webView }
+        )
+        AnimatedVisibility(
+            visible = isRendering,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                tonalElevation = 2.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = FileVistaTheme.colors.primaryAccent
+                    )
+                    Text(
+                        text = "Rendering vector…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 }
-            ),
-        factory = {
-            VectorSvgSandbox.loadSandboxedHtml(webView, sanitizedHtml)
-            webView.tag = sanitizedHtml
-            webView
-        },
-        update = { view ->
-            if (view.tag != sanitizedHtml) {
-                VectorSvgSandbox.loadSandboxedHtml(view, sanitizedHtml)
-                view.tag = sanitizedHtml
             }
         }
-    )
+    }
 }
 
 @Composable

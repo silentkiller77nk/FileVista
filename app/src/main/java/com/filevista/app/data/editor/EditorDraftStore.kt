@@ -22,18 +22,46 @@ import java.security.MessageDigest
  * - Atomic write-temp + fsync + rename; all I/O failures degrade gracefully without
  *   crashing active editing.
  */
+data class StoredDraft(
+    val text: String,
+    val sourceSize: Long = -1L,
+    val sourceLastModified: Long = 0L,
+    val hasSourceMetadata: Boolean = false
+)
+
 class EditorDraftStore(
     private val draftsDir: File,
     private val maxDraftBytes: Int = TextEditorValidation.MAX_EDITABLE_BYTES
 ) {
     companion object {
         const val DEFAULT_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+        const val FOURTEEN_DAYS_MS = 14L * 24L * 60L * 60L * 1000L
         private const val DRAFT_SUFFIX = ".draft"
         private const val TMP_SUFFIX = ".draft.tmp"
         private const val HEX_DIGITS = "0123456789abcdef"
+        private const val HEADER_MAGIC = "FVDRFT1\n"
+        private val HEADER_MAGIC_BYTES = HEADER_MAGIC.toByteArray(StandardCharsets.UTF_8)
+        private const val MAX_HEADER_BYTES = 128
 
         fun forAppFilesDir(filesDir: File): EditorDraftStore =
             EditorDraftStore(File(filesDir, "editor_drafts"))
+
+        /**
+         * Returns `true` when [draft] carries source metadata that no longer matches the
+         * underlying file's [currentSize] or [currentLastModified].
+         */
+        fun hasExternalModification(
+            draft: StoredDraft,
+            currentSize: Long,
+            currentLastModified: Long
+        ): Boolean {
+            if (!draft.hasSourceMetadata) return false
+            val sizeChanged = draft.sourceSize >= 0L && currentSize >= 0L && draft.sourceSize != currentSize
+            val modifiedChanged = draft.sourceLastModified > 0L &&
+                currentLastModified > 0L &&
+                draft.sourceLastModified != currentLastModified
+            return sizeChanged || modifiedChanged
+        }
 
         internal fun keyFor(uriString: String): String {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -54,13 +82,34 @@ class EditorDraftStore(
      */
     @Synchronized
     fun saveDraft(uriString: String, text: String) {
-        val bytes = try {
+        saveDraft(uriString, text, sourceSize = -1L, sourceLastModified = 0L)
+    }
+
+    /**
+     * Atomically writes [text] plus optional source file metadata (`sourceSize`,
+     * `sourceLastModified`) inside the single SHA-256 `.draft` file so reopening can detect
+     * external edits without exposing URIs or adding sidecar files.
+     */
+    @Synchronized
+    fun saveDraft(
+        uriString: String,
+        text: String,
+        sourceSize: Long,
+        sourceLastModified: Long
+    ) {
+        val textBytes = try {
             TextEditorCodec.encodeUtf8(text)
         } catch (_: Exception) {
             return
         }
-        if (bytes.size > maxDraftBytes) {
+        if (textBytes.size > maxDraftBytes) {
             return
+        }
+        val includeHeader = sourceSize >= 0L || sourceLastModified > 0L
+        val headerBytes = if (includeHeader) {
+            "$HEADER_MAGIC$sourceSize\n$sourceLastModified\n".toByteArray(StandardCharsets.UTF_8)
+        } else {
+            null
         }
         if (!ensureDir()) {
             return
@@ -70,7 +119,10 @@ class EditorDraftStore(
         val targetFile = File(draftsDir, key + DRAFT_SUFFIX)
         try {
             FileOutputStream(tempFile).use { output ->
-                output.write(bytes)
+                if (headerBytes != null) {
+                    output.write(headerBytes)
+                }
+                output.write(textBytes)
                 output.flush()
                 output.fd.sync()
             }
@@ -127,18 +179,72 @@ class EditorDraftStore(
      * oversized, corrupt, or unreadable.
      */
     @Synchronized
-    fun readDraft(uriString: String): String? {
+    fun readDraft(uriString: String): String? = readDraftWithMetadata(uriString)?.text
+
+    /**
+     * Reads the persisted draft and optional source metadata for [uriString].
+     * Backward-compatible with legacy raw UTF-8 `.draft` files (returns `hasSourceMetadata = false`).
+     */
+    @Synchronized
+    fun readDraftWithMetadata(uriString: String): StoredDraft? {
         val targetFile = File(draftsDir, keyFor(uriString) + DRAFT_SUFFIX)
         if (!targetFile.isFile) return null
         return try {
-            if (targetFile.length() > maxDraftBytes.toLong()) {
-                null
+            if (targetFile.length() > maxDraftBytes.toLong() + MAX_HEADER_BYTES.toLong()) {
+                return null
+            }
+            val raw = targetFile.readBytes()
+            val parsedHeader = parseDraftHeader(raw)
+            if (parsedHeader != null) {
+                val (sourceSize, sourceLastModified, bodyOffset) = parsedHeader
+                val bodyLen = raw.size - bodyOffset
+                if (bodyLen > maxDraftBytes) return null
+                val bodyBytes = if (bodyOffset == 0) raw else raw.copyOfRange(bodyOffset, raw.size)
+                StoredDraft(
+                    text = TextEditorCodec.decodeUtf8(bodyBytes),
+                    sourceSize = sourceSize,
+                    sourceLastModified = sourceLastModified,
+                    hasSourceMetadata = true
+                )
             } else {
-                TextEditorCodec.decodeUtf8(targetFile.readBytes())
+                if (raw.size > maxDraftBytes) return null
+                StoredDraft(
+                    text = TextEditorCodec.decodeUtf8(raw),
+                    hasSourceMetadata = false
+                )
             }
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun parseDraftHeader(raw: ByteArray): Triple<Long, Long, Int>? {
+        if (raw.size < HEADER_MAGIC_BYTES.size) return null
+        for (i in HEADER_MAGIC_BYTES.indices) {
+            if (raw[i] != HEADER_MAGIC_BYTES[i]) return null
+        }
+        val limit = minOf(raw.size, MAX_HEADER_BYTES)
+        var sizeEnd = -1
+        for (i in HEADER_MAGIC_BYTES.size until limit) {
+            if (raw[i] == '\n'.code.toByte()) {
+                sizeEnd = i
+                break
+            }
+        }
+        if (sizeEnd < 0) return null
+        var mtimeEnd = -1
+        for (i in (sizeEnd + 1) until limit) {
+            if (raw[i] == '\n'.code.toByte()) {
+                mtimeEnd = i
+                break
+            }
+        }
+        if (mtimeEnd < 0) return null
+        val sizeStr = String(raw, HEADER_MAGIC_BYTES.size, sizeEnd - HEADER_MAGIC_BYTES.size, StandardCharsets.UTF_8)
+        val mtimeStr = String(raw, sizeEnd + 1, mtimeEnd - (sizeEnd + 1), StandardCharsets.UTF_8)
+        val sourceSize = sizeStr.toLongOrNull() ?: return null
+        val sourceLastModified = mtimeStr.toLongOrNull() ?: return null
+        return Triple(sourceSize, sourceLastModified, mtimeEnd + 1)
     }
 
     /**
@@ -152,19 +258,33 @@ class EditorDraftStore(
     }
 
     /**
+     * Deletes draft and orphan temp files older than [maxAgeMs] relative to [nowMs]
+     * (default 14 days), returning the number of deleted files.
+     */
+    @Synchronized
+    fun sweepExpiredDrafts(
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = FOURTEEN_DAYS_MS
+    ): Int {
+        if (!ensureDir()) return 0
+        val cutoff = nowMs - maxAgeMs.coerceAtLeast(0L)
+        var deleted = 0
+        draftsDir.listFiles { file ->
+            file.isFile && (file.name.endsWith(DRAFT_SUFFIX) || file.name.endsWith(TMP_SUFFIX))
+        }?.forEach { file ->
+            if (file.lastModified() < cutoff && deleteQuietly(file)) {
+                deleted++
+            }
+        }
+        return deleted
+    }
+
+    /**
      * Deletes draft and orphan temp files older than [maxAgeMs] (default 24 hours).
      */
     @Synchronized
     fun pruneStaleDrafts(maxAgeMs: Long = DEFAULT_MAX_AGE_MS) {
-        if (!ensureDir()) return
-        val cutoff = System.currentTimeMillis() - maxAgeMs.coerceAtLeast(0L)
-        draftsDir.listFiles { file ->
-            file.isFile && (file.name.endsWith(DRAFT_SUFFIX) || file.name.endsWith(TMP_SUFFIX))
-        }?.forEach { file ->
-            if (file.lastModified() < cutoff) {
-                deleteQuietly(file)
-            }
-        }
+        sweepExpiredDrafts(nowMs = System.currentTimeMillis(), maxAgeMs = maxAgeMs)
     }
 
     private fun ensureDir(): Boolean {
@@ -188,13 +308,12 @@ class EditorDraftStore(
         }
     }
 
-    private fun deleteQuietly(file: File) {
-        try {
-            if (file.exists()) {
-                file.delete()
-            }
+    private fun deleteQuietly(file: File): Boolean {
+        return try {
+            if (file.exists()) file.delete() else false
         } catch (_: Exception) {
             // Best-effort cleanup only.
+            false
         }
     }
 }

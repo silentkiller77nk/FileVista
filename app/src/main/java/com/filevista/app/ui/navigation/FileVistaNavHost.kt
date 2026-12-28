@@ -160,7 +160,7 @@ fun FileVistaNavHost(
 
     LaunchedEffect(Unit) {
         val pending = withContext(Dispatchers.IO) {
-            draftStore.pruneStaleDrafts()
+            draftStore.sweepExpiredDrafts()
             recoveryStore.listPendingBackups()
         }
         if (pending.isNotEmpty() && !recoveryDialogDismissed) {
@@ -467,7 +467,10 @@ fun FileVistaNavHost(
                         }
                     },
                     isFavorite = isFav,
-                    onToggleFavorite = { toggleFavorite(previewViewModel.file) }
+                    onToggleFavorite = { toggleFavorite(previewViewModel.file) },
+                    onOpenAnotherFile = {
+                        launchPicker { singleDocumentPicker.launch(arrayOf("*/*")) }
+                    }
                 )
             }
             composable(
@@ -489,7 +492,8 @@ fun FileVistaNavHost(
                             context.applicationContext.contentResolver,
                             recoveryStore = recoveryStore
                         ),
-                        draftStore = draftStore
+                        draftStore = draftStore,
+                        refreshSourceMetadata = { item -> repository.refreshFile(item) }
                     )
                 }
                 val editorViewModel: TextEditorViewModel = viewModel(

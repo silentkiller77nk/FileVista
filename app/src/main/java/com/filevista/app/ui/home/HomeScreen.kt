@@ -3,6 +3,8 @@ package com.filevista.app.ui.home
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,11 +25,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TableView
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -67,8 +70,14 @@ import com.filevista.app.ui.components.CategoryCard
 import com.filevista.app.ui.components.FileCard
 import com.filevista.app.ui.components.HeroSection
 import com.filevista.app.ui.theme.FileVistaTheme
+import com.filevista.app.ui.theme.StudioCodeColor
+import com.filevista.app.ui.theme.StudioDocumentColor
+import com.filevista.app.ui.theme.StudioImageColor
+import com.filevista.app.ui.theme.StudioMarkupColor
+import com.filevista.app.ui.theme.StudioPresentationColor
+import com.filevista.app.ui.theme.StudioSpreadsheetColor
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     onFileSelected: (FileItem) -> Unit,
@@ -165,7 +174,7 @@ fun HomeScreen(
             contentPadding = PaddingValues(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
+            item(key = "home_search", contentType = "search") {
                 AnimatedVisibility(visible = searchActive) {
                     OutlinedTextField(
                         value = searchQuery,
@@ -196,7 +205,7 @@ fun HomeScreen(
             }
 
             if (!searchActive || searchQuery.isBlank()) {
-                item {
+                item(key = "home_hero", contentType = "hero") {
                     HeroSection(
                         onOpenFile = onOpenFile,
                         onBrowse = onBrowse,
@@ -204,7 +213,7 @@ fun HomeScreen(
                     )
                 }
 
-                item {
+                item(key = "home_categories_header", contentType = "section_header") {
                     Spacer(modifier = Modifier.height(4.dp))
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp),
@@ -226,12 +235,16 @@ fun HomeScreen(
                     }
                 }
 
-                item {
+                item(key = "home_categories_row", contentType = "categories_row") {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(categories, key = { it.name }) { category ->
+                        items(
+                            items = categories,
+                            key = { it.name },
+                            contentType = { "category_card" }
+                        ) { category ->
                             val icon = when (category) {
                                 FileCategory.ALL -> Icons.Default.Folder
                                 FileCategory.DOCUMENTS -> Icons.Default.Description
@@ -251,7 +264,7 @@ fun HomeScreen(
                 }
             }
 
-            item {
+            item(key = "home_recents_header", contentType = "section_header") {
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     modifier = Modifier
@@ -304,70 +317,130 @@ fun HomeScreen(
             if (displayedRecentFiles.isEmpty() &&
                 (isLibraryLoaded || (searchActive && searchQuery.isNotBlank()))
             ) {
-                item {
+                val isSearchEmpty = searchActive && searchQuery.isNotBlank()
+                item(key = "home_empty_state", contentType = "empty_state") {
                     ElevatedCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
                             .testTag(TestTags.HOME_EMPTY_RECENTS),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.elevatedCardColors(
-                            containerColor = MaterialTheme.colorScheme.surface
+                            containerColor = extendedColors.paperSurface
                         )
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(20.dp),
+                                .padding(horizontal = 20.dp, vertical = 22.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Icon(
-                                imageVector = if (searchActive && searchQuery.isNotBlank()) {
-                                    Icons.Default.Search
-                                } else {
-                                    Icons.Default.History
-                                },
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = stringResource(
-                                    if (searchActive && searchQuery.isNotBlank()) {
-                                        R.string.no_search_results
-                                    } else {
-                                        R.string.no_recent_files
-                                    }
-                                ),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = stringResource(
-                                    if (searchActive && searchQuery.isNotBlank()) {
-                                        R.string.no_search_results_desc
-                                    } else {
-                                        R.string.no_recent_files_desc
-                                    }
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                            if (searchActive && searchQuery.isNotBlank()) {
+                            if (isSearchEmpty) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = stringResource(R.string.no_search_results),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = stringResource(R.string.no_search_results_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
                                 Spacer(modifier = Modifier.height(12.dp))
                                 OutlinedButton(onClick = onBrowse) {
                                     Text(stringResource(R.string.btn_search_in_files))
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = extendedColors.primaryAccent.copy(alpha = 0.12f)
+                                ) {
+                                    Text(
+                                        text = "100% Offline · Zero Permissions · 38 Formats",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = extendedColors.primaryAccent,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = stringResource(R.string.no_recent_files),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = stringResource(R.string.no_recent_files_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(14.dp))
+                                val studioChips = remember {
+                                    listOf(
+                                        "Document" to StudioDocumentColor,
+                                        "Spreadsheet" to StudioSpreadsheetColor,
+                                        "Slides" to StudioPresentationColor,
+                                        "Image" to StudioImageColor,
+                                        "Markup" to StudioMarkupColor,
+                                        "Code" to StudioCodeColor
+                                    )
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    studioChips.forEach { (label, accent) ->
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = accent.copy(alpha = 0.12f)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                color = accent,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Button(
+                                    onClick = onOpenFile,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Open Any File",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                             }
                         }
                     }
                 }
             } else {
-                items(displayedRecentFiles, key = { it.uriString }) { file ->
+                items(
+                    items = displayedRecentFiles,
+                    key = { it.uriString },
+                    contentType = { "file_card" }
+                ) { file ->
                     FileCard(
                         file = file,
                         onClick = { onFileSelected(file) },

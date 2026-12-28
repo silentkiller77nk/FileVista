@@ -5,11 +5,8 @@ import android.content.Context
 import android.graphics.Color
 import android.util.AndroidRuntimeException
 import android.view.ViewGroup
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import android.webkit.WebViewClient
-import java.io.ByteArrayInputStream
+import com.filevista.app.engine.markup.OfflineStreamWebViewClient
 
 /**
  * Hardened offline sanitizer and WebView wrapper for vector SVGs (up to 10 MB).
@@ -17,6 +14,7 @@ import java.io.ByteArrayInputStream
  * while preserving pure vector geometry, gradients, `#id` refs, and `<style>`.
  */
 object VectorSvgSandbox {
+    const val STRICT_SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:;"
     const val MAX_SVG_SANDBOX_BYTES = 10 * 1024 * 1024
     const val MAX_SVG_SIMPLE_RASTER_BYTES = 256 * 1024
     const val MAX_SVG_SIMPLE_PRIMITIVE_TAGS = 1_500
@@ -144,7 +142,7 @@ object VectorSvgSandbox {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, maximum-scale=10.0">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
+<meta http-equiv="Content-Security-Policy" content="$STRICT_SVG_CSP">
 <style>
 html, body {
   margin: 0;
@@ -168,12 +166,18 @@ $sanitizedSvg
     }
 
     /**
-     * Safely constructs a hardened offline SVG [WebView], returning `null` if the system
-     * WebView provider is missing, disabled, or mid-update.
+     * Safely constructs a hardened offline SVG [WebView] paired with its in-memory streaming
+     * [OfflineStreamWebViewClient], returning `null` if the system WebView provider is
+     * missing, disabled, or mid-update.
      */
-    fun createHardenedWebView(context: Context): WebView? {
+    fun createStreamingWebView(context: Context): Pair<WebView, OfflineStreamWebViewClient>? {
         return try {
-            WebView(context).also(::configureHardenedWebView)
+            val client = OfflineStreamWebViewClient(STRICT_SVG_CSP)
+            val webView = WebView(context).also { view ->
+                configureWebViewSettings(view)
+                view.webViewClient = client
+            }
+            webView to client
         } catch (_: AndroidRuntimeException) {
             // Covers MissingWebViewPackageException (subclass of AndroidRuntimeException) on API 26+.
             null
@@ -184,10 +188,21 @@ $sanitizedSvg
     }
 
     /**
+     * Safely constructs a hardened offline SVG [WebView], returning `null` if the system
+     * WebView provider is missing, disabled, or mid-update.
+     */
+    fun createHardenedWebView(context: Context): WebView? = createStreamingWebView(context)?.first
+
+    /**
      * Configures a fail-closed, strictly offline [WebView] instance for rendering sanitized SVGs.
      */
-    @SuppressLint("SetJavaScriptEnabled")
     fun configureHardenedWebView(webView: WebView) {
+        configureWebViewSettings(webView)
+        webView.webViewClient = OfflineStreamWebViewClient(STRICT_SVG_CSP)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebViewSettings(webView: WebView) {
         webView.layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
@@ -207,34 +222,6 @@ $sanitizedSvg
             setSupportZoom(true)
             loadWithOverviewMode = false
             useWideViewPort = false
-        }
-        webView.webViewClient = object : WebViewClient() {
-            // WHY: Unconditionally returning true blocks every link/intent launch
-            // (http:, https:, intent:, tel:, mailto:, javascript:) so offline SVGs
-            // cannot navigate away or leak intents outside the sandbox.
-            // minSdk = 26 (>= 24), so only the WebResourceRequest overload is needed.
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): Boolean = true
-
-            override fun shouldInterceptRequest(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): WebResourceResponse? {
-                val url = request?.url?.toString()?.trim().orEmpty()
-                if (url.equals("about:blank", ignoreCase = true)) {
-                    return super.shouldInterceptRequest(view, request)
-                }
-                return WebResourceResponse(
-                    "text/plain",
-                    "UTF-8",
-                    403,
-                    "Forbidden",
-                    emptyMap(),
-                    ByteArrayInputStream(ByteArray(0))
-                )
-            }
         }
     }
 

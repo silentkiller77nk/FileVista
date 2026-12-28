@@ -30,6 +30,8 @@ data class FileItem(
         get() = if (lastOpened > 0L) formatDate(lastOpened) else formattedDate
 
     companion object {
+        private val cachedDateFormatter = ThreadLocal<Pair<Locale, SimpleDateFormat>>()
+
         fun formatFileSize(bytes: Long): String {
             if (bytes < 0) return "Unknown size"
             if (bytes == 0L) return "0 B"
@@ -42,7 +44,15 @@ data class FileItem(
 
         fun formatDate(timestampMillis: Long): String {
             if (timestampMillis <= 0) return "Unknown date"
-            val sdf = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
+            val locale = Locale.getDefault()
+            val existing = cachedDateFormatter.get()
+            val sdf = if (existing != null && existing.first == locale) {
+                existing.second
+            } else {
+                SimpleDateFormat("MMM d, yyyy", locale).also { created ->
+                    cachedDateFormatter.set(locale to created)
+                }
+            }
             return sdf.format(Date(timestampMillis))
         }
     }

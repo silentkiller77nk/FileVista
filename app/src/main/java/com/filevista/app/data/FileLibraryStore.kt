@@ -23,13 +23,22 @@ class FileLibraryStore(
     fun loadRecentFiles(): List<FileItem> = synchronized(lock) {
         val favoriteUris = readFavoritesLocked().map { it.uriString }.toSet()
         return readRecentsLocked().map { item ->
-            item.copy(isFavorite = item.uriString in favoriteUris)
+            val resolvedType = if (item.fileType == FileType.UNKNOWN) {
+                FileType.resolve(item.name, item.mimeType)
+            } else {
+                item.fileType
+            }
+            item.copy(
+                fileType = resolvedType,
+                isFavorite = item.uriString in favoriteUris
+            )
         }
     }
 
     fun recordOpenedFiles(files: List<FileItem>): List<FileItem> = synchronized(lock) {
         if (files.isEmpty()) return@synchronized loadRecentFiles()
         val now = clock()
+        val favoriteUris = readFavoritesLocked().map { it.uriString }.toSet()
         val stamped = files.map { file ->
             file.copy(lastOpened = if (file.lastOpened > 0L) file.lastOpened else now)
         }
@@ -37,7 +46,7 @@ class FileLibraryStore(
         (stamped + readRecentsLocked()).forEach { file ->
             merged.putIfAbsent(file.uriString, file)
         }
-        val trimmed = merged.values.take(maxRecentFiles.coerceAtLeast(0))
+        val trimmed = trimNonFavoriteRecentsLocked(merged.values.toList(), favoriteUris)
         writeRecentsLocked(trimmed)
         updateFavoriteMetadataLocked(stamped)
         return@synchronized loadRecentFiles()
@@ -63,7 +72,14 @@ class FileLibraryStore(
     }
 
     fun loadFavorites(): List<FileItem> = synchronized(lock) {
-        return readFavoritesLocked().map { it.copy(isFavorite = true) }
+        return readFavoritesLocked().map { item ->
+            val resolvedType = if (item.fileType == FileType.UNKNOWN) {
+                FileType.resolve(item.name, item.mimeType)
+            } else {
+                item.fileType
+            }
+            item.copy(fileType = resolvedType, isFavorite = true)
+        }
     }
 
     fun isFavorite(uriString: String): Boolean = synchronized(lock) {
@@ -112,6 +128,24 @@ class FileLibraryStore(
         cachedRecentList = emptyList()
         cachedFavoritesRaw = null
         cachedFavoritesList = emptyList()
+    }
+
+    private fun trimNonFavoriteRecentsLocked(
+        recents: List<FileItem>,
+        favoriteUris: Set<String>
+    ): List<FileItem> {
+        val recentCap = maxRecentFiles.coerceAtLeast(0)
+        var nonFavoriteCount = 0
+        val kept = ArrayList<FileItem>(minOf(recents.size, recentCap))
+        for (item in recents) {
+            if (kept.size >= recentCap) break
+            if (item.uriString !in favoriteUris) {
+                if (nonFavoriteCount >= MAX_PERSISTED_URIS) continue
+                nonFavoriteCount++
+            }
+            kept.add(item)
+        }
+        return kept
     }
 
     private fun readRecentsLocked(): List<FileItem> {
@@ -416,6 +450,7 @@ class FileLibraryStore(
         const val FAVORITE_FILES_KEY = "favorite_files"
         const val DEFAULT_MAX_RECENT_FILES = 50
         const val DEFAULT_MAX_FAVORITE_FILES = 100
+        const val MAX_PERSISTED_URIS = 100
         private const val MAX_JSON_DEPTH = 64
     }
 }

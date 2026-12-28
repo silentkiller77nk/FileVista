@@ -5,11 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.util.AndroidRuntimeException
 import android.view.ViewGroup
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import android.webkit.WebViewClient
-import java.io.ByteArrayInputStream
 
 /**
  * Pure-Kotlin HTML sanitizer and hardened offline WebView sandbox for Studio 5.
@@ -228,12 +224,18 @@ $sanitized
     }
 
     /**
-     * Safely constructs a hardened offline HTML [WebView], returning `null` if the system
-     * WebView provider is missing, disabled, or mid-update.
+     * Safely constructs a hardened offline HTML [WebView] paired with its in-memory streaming
+     * [OfflineStreamWebViewClient], returning `null` if the system WebView provider is
+     * missing, disabled, or mid-update.
      */
-    fun createHardenedHtmlWebView(context: Context): WebView? {
+    fun createStreamingHtmlWebView(context: Context): Pair<WebView, OfflineStreamWebViewClient>? {
         return try {
-            WebView(context).also(::configureHardenedHtmlWebView)
+            val client = OfflineStreamWebViewClient(STRICT_CSP)
+            val webView = WebView(context).also { view ->
+                configureHtmlWebViewSettings(view)
+                view.webViewClient = client
+            }
+            webView to client
         } catch (_: AndroidRuntimeException) {
             // Covers MissingWebViewPackageException (subclass of AndroidRuntimeException) on API 26+.
             null
@@ -244,10 +246,21 @@ $sanitized
     }
 
     /**
+     * Safely constructs a hardened offline HTML [WebView], returning `null` if the system
+     * WebView provider is missing, disabled, or mid-update.
+     */
+    fun createHardenedHtmlWebView(context: Context): WebView? = createStreamingHtmlWebView(context)?.first
+
+    /**
      * Configures a fail-closed, strictly offline [WebView] instance for HTML preview.
      */
-    @SuppressLint("SetJavaScriptEnabled")
     fun configureHardenedHtmlWebView(webView: WebView) {
+        configureHtmlWebViewSettings(webView)
+        webView.webViewClient = OfflineStreamWebViewClient(STRICT_CSP)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureHtmlWebViewSettings(webView: WebView) {
         webView.layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
@@ -267,34 +280,6 @@ $sanitized
             setSupportZoom(true)
             loadWithOverviewMode = true
             useWideViewPort = true
-        }
-        webView.webViewClient = object : WebViewClient() {
-            // WHY: Unconditionally returning true blocks every link/intent launch
-            // (http:, https:, intent:, tel:, mailto:, javascript:) so offline HTML
-            // cannot navigate away or leak intents outside the sandbox.
-            // minSdk = 26 (>= 24), so only the WebResourceRequest overload is needed.
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): Boolean = true
-
-            override fun shouldInterceptRequest(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): WebResourceResponse? {
-                val url = request?.url?.toString()?.trim().orEmpty()
-                if (url.equals("about:blank", ignoreCase = true)) {
-                    return super.shouldInterceptRequest(view, request)
-                }
-                return WebResourceResponse(
-                    "text/plain",
-                    "UTF-8",
-                    403,
-                    "Forbidden",
-                    emptyMap(),
-                    ByteArrayInputStream(ByteArray(0))
-                )
-            }
         }
     }
 
