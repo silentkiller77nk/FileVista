@@ -11,7 +11,9 @@ import com.filevista.app.data.billing.AdFrequencyController
 import com.filevista.app.data.billing.AdPlacement
 import com.filevista.app.data.billing.BillingEvent
 import com.filevista.app.data.billing.BillingPeriod
+import com.filevista.app.data.billing.CloudflarePurchaseVerifier
 import com.filevista.app.data.billing.CriticalFileOperation
+import com.filevista.app.data.billing.DefaultPurchaseVerifier
 import com.filevista.app.data.billing.EntitlementState
 import com.filevista.app.data.billing.EntitlementStore
 import com.filevista.app.data.billing.PlanOffer
@@ -45,7 +47,12 @@ class EntitlementViewModel(
     val state: StateFlow<EntitlementUiState> = _state.asStateFlow()
 
     private val billingManager by lazy {
-        PlayBillingManager(appContext, viewModelScope)
+        val verifier = if (BuildConfig.ENTITLEMENT_API_BASE_URL.isNotBlank()) {
+            CloudflarePurchaseVerifier(BuildConfig.ENTITLEMENT_API_BASE_URL)
+        } else {
+            DefaultPurchaseVerifier()
+        }
+        PlayBillingManager(appContext, viewModelScope, verifier = verifier)
     }
 
     init {
