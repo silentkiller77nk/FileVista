@@ -34,3 +34,8 @@
 -keep class com.android.billingclient.api.ProductDetails { *; }
 -keep class com.android.billingclient.api.AccountIdentifiers { *; }
 -keep class com.android.billingclient.api.BillingResult { *; }
+
+# Rust Native Core Engine (libfilevista_core.so JNI entry points)
+-keep class com.filevista.app.engine.nativecore.NativeCoreBridge {
+    native <methods>;
+}
