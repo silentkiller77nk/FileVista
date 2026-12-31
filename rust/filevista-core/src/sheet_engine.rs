@@ -57,7 +57,7 @@ fn format_cell(cell: &Data) -> String {
                 if ndt.time() == Default::default() {
                     ndt.date().to_string()
                 } else {
-                    ndt.format("%Y-%m-%d %H:%M:%S").to_string()
+                    ndt.to_string()
                 }
             }
             None => dt.to_string(),
