@@ -55,7 +55,8 @@ class FilePreviewViewModel(
     private val loadContent: suspend (FileItem) -> PreviewContent,
     private val renderPdfPageContent: suspend (FileItem, Int) -> PreviewContent.Pdf,
     private val refreshMetadata: (suspend (FileItem) -> FileItem?)? = null,
-    private val closeResources: () -> Unit = {}
+    private val closeResources: () -> Unit = {},
+    private val renderPdfPageScaled: (suspend (FileItem, Int, Float) -> PreviewContent.Pdf)? = null
 ) : ViewModel() {
     constructor(
         file: FileItem,
@@ -66,7 +67,10 @@ class FilePreviewViewModel(
         loadContent = { item -> repository.load(item) },
         renderPdfPageContent = { item, pageIndex -> repository.renderPdfPage(item, pageIndex) },
         refreshMetadata = refreshMetadata,
-        closeResources = { repository.closeAsync() }
+        closeResources = { repository.closeAsync() },
+        renderPdfPageScaled = { item, pageIndex, scale ->
+            repository.renderPdfPage(item, pageIndex, scale)
+        }
     )
 
     private val _currentFile = MutableStateFlow(initialFile)
@@ -252,22 +256,110 @@ class FilePreviewViewModel(
         }
     }
 
-    private fun schedulePdfPrefetch(file: FileItem, nextPageIndex: Int, pageCount: Int) {
-        if (nextPageIndex !in 0 until pageCount) return
-        if (cachedPdfUri == file.uriString && pdfPageCache.get(nextPageIndex) != null) return
+    fun getCachedPdfPage(pageIndex: Int): Bitmap? {
+        val targetUri = _currentFile.value.uriString
+        if (cachedPdfUri != targetUri) return null
+        return pdfPageCache.get(pageIndex)?.takeIf { !safeIsRecycled(it) }
+    }
+
+    suspend fun loadPdfPageForPager(pageIndex: Int): Bitmap? {
+        val targetFile = _currentFile.value
+        if (pageIndex < 0) return null
+        if (cachedPdfPageCount > 0 && pageIndex >= cachedPdfPageCount) return null
+        getCachedPdfPage(pageIndex)?.let { return it }
+        return try {
+            val page = withContext(Dispatchers.IO) {
+                if (cachedPdfUri == targetFile.uriString) {
+                    pdfPageCache.get(pageIndex)?.takeIf { !safeIsRecycled(it) }
+                        ?.let { return@withContext PreviewContent.Pdf(it, pageIndex, cachedPdfPageCount) }
+                }
+                renderPdfPageContent(targetFile, pageIndex)
+            }
+            if (cachedPdfUri == null) {
+                cachedPdfUri = targetFile.uriString
+                cachedPdfPageCount = page.pageCount
+            }
+            if (cachedPdfUri == targetFile.uriString) {
+                cachePdfPage(page.pageIndex, page.bitmap)
+            }
+            page.bitmap.takeIf { !safeIsRecycled(it) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun prefetchPdfNeighbors(centerPage: Int, pageCount: Int) {
+        if (pageCount <= 0) return
+        val targetFile = _currentFile.value
+        if (cachedPdfUri != targetFile.uriString) return
+        val candidates = listOf(centerPage - 1, centerPage, centerPage + 1)
+            .filter { it in 0 until pageCount && getCachedPdfPage(it) == null }
+        if (candidates.isEmpty()) return
         prefetchJob?.cancel()
         prefetchJob = viewModelScope.launch {
-            try {
-                val prefetched = withContext(Dispatchers.IO) {
-                    renderPdfPageContent(file, nextPageIndex)
+            for (index in candidates) {
+                if (cachedPdfUri != targetFile.uriString) break
+                if (getCachedPdfPage(index) != null) continue
+                try {
+                    val prefetched = withContext(Dispatchers.IO) {
+                        renderPdfPageContent(targetFile, index)
+                    }
+                    if (cachedPdfUri == targetFile.uriString && prefetched.pageCount == cachedPdfPageCount) {
+                        cachePdfPage(prefetched.pageIndex, prefetched.bitmap)
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Throwable) {
+                    // Best-effort neighbor prefetch.
                 }
-                if (cachedPdfUri == file.uriString && prefetched.pageCount == cachedPdfPageCount) {
-                    cachePdfPage(prefetched.pageIndex, prefetched.bitmap)
+            }
+        }
+    }
+
+    suspend fun renderSharpPdfPage(pageIndex: Int, zoomScale: Float): Bitmap? {
+        val scaledRenderer = renderPdfPageScaled ?: return null
+        if (zoomScale <= 1.05f || pageIndex < 0) return null
+        val targetFile = _currentFile.value
+        return try {
+            val page = withContext(Dispatchers.IO) {
+                scaledRenderer(targetFile, pageIndex, zoomScale.coerceIn(1f, 2.5f))
+            }
+            if (cachedPdfUri == targetFile.uriString) {
+                page.bitmap.takeIf { !safeIsRecycled(it) }
+            } else {
+                null
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun schedulePdfPrefetch(file: FileItem, nextPageIndex: Int, pageCount: Int) {
+        if (nextPageIndex !in 0 until pageCount) return
+        val center = (nextPageIndex - 1).coerceIn(0, pageCount - 1)
+        val candidates = listOf(center - 1, nextPageIndex)
+            .filter { it in 0 until pageCount && !(cachedPdfUri == file.uriString && pdfPageCache.get(it) != null) }
+            .distinct()
+        if (candidates.isEmpty()) return
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch {
+            for (candidate in candidates) {
+                try {
+                    val prefetched = withContext(Dispatchers.IO) {
+                        renderPdfPageContent(file, candidate)
+                    }
+                    if (cachedPdfUri == file.uriString && prefetched.pageCount == cachedPdfPageCount) {
+                        cachePdfPage(prefetched.pageIndex, prefetched.bitmap)
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Throwable) {
+                    // Best-effort prefetch; foreground paging surfaces any real error.
                 }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Throwable) {
-                // Best-effort prefetch; foreground paging surfaces any real error.
             }
         }
     }

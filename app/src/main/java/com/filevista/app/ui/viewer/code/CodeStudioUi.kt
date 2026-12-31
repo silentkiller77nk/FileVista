@@ -1,5 +1,6 @@
 package com.filevista.app.ui.viewer.code
 
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.ViewGroup
@@ -645,6 +646,33 @@ private fun SoraReadOnlyCodeView(
                 setScaleTextSizes(minSpPx, maxSpPx)
                 setLineNumberEnabled(true)
                 setPinLineNumber(true)
+                setLineNumberAlign(Paint.Align.RIGHT)
+                setLineNumberMarginLeft(
+                    TypedValue.applyDimension(
+                        TypedValue.COMPLEX_UNIT_DIP,
+                        10f,
+                        context.resources.displayMetrics
+                    )
+                )
+                setDividerMargin(
+                    TypedValue.applyDimension(
+                        TypedValue.COMPLEX_UNIT_DIP,
+                        8f,
+                        context.resources.displayMetrics
+                    ),
+                    TypedValue.applyDimension(
+                        TypedValue.COMPLEX_UNIT_DIP,
+                        12f,
+                        context.resources.displayMetrics
+                    )
+                )
+                setDividerWidth(
+                    TypedValue.applyDimension(
+                        TypedValue.COMPLEX_UNIT_DIP,
+                        1f,
+                        context.resources.displayMetrics
+                    )
+                )
                 setHighlightCurrentLine(true)
                 setBlockLineEnabled(true)
                 setHighlightBracketPair(true)
@@ -903,14 +931,17 @@ private fun CodeUtilityBar(
     formattedSize: String,
     showCursor: Boolean
 ) {
-    val extendedColors = FileVistaTheme.colors
+    val barBg = if (darkCodeTheme) Color(0xFF161B22) else Color(0xFFF8FAFC)
+    val barBorder = if (darkCodeTheme) Color(0xFF242B3D) else Color(0xFFE2E8F0)
+    val barContent = if (darkCodeTheme) Color(0xFFCBD5E1) else Color(0xFF334155)
+    val barAccent = FileVistaTheme.colors.primaryAccent
     Column(modifier = Modifier.fillMaxWidth()) {
-        HorizontalDivider(thickness = 1.dp, color = extendedColors.borderHairline)
+        HorizontalDivider(thickness = 1.dp, color = barBorder)
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(44.dp),
-            color = extendedColors.chromeSurface
+            color = barBg
         ) {
             Row(
                 modifier = Modifier
@@ -920,19 +951,19 @@ private fun CodeUtilityBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 val wrapBg = if (wordWrap) {
-                    extendedColors.primaryAccent.copy(alpha = 0.16f)
+                    barAccent.copy(alpha = 0.16f)
                 } else {
                     Color.Transparent
                 }
                 val wrapBorder = if (wordWrap) {
-                    extendedColors.primaryAccent
+                    barAccent
                 } else {
-                    extendedColors.borderHairline
+                    barBorder
                 }
                 val wrapTint = if (wordWrap) {
-                    extendedColors.primaryAccent
+                    barAccent
                 } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                    barContent
                 }
                 Row(
                     modifier = Modifier
@@ -968,7 +999,7 @@ private fun CodeUtilityBar(
                         } else {
                             "Switch to Obsidian Dark code theme"
                         },
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = barContent,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -979,20 +1010,20 @@ private fun CodeUtilityBar(
                     Text(
                         text = "Ln $cursorLine, Col $cursorCol",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = barContent,
                         maxLines = 1
                     )
                     Text(
                         text = "·",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = barContent
                     )
                 }
 
                 Text(
                     text = "UTF-8 · $formattedSize",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = barContent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

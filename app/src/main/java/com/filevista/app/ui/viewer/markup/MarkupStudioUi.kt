@@ -248,13 +248,16 @@ fun XmlStudioUi(
                         }
                     }
 
-                    if (result.errorMessage != null) {
+                    val largeXmlTruncatedNotice =
+                        "Large XML (> 2 MB) · Showing first ${XmlTreeParser.MAX_NODES.toString().replace("5000", "5,000")} nodes from the initial 2 MB"
+                    if (content.truncated) {
+                        TruncationStrip(largeXmlTruncatedNotice)
+                    } else if (result.errorMessage != null) {
                         XmlWarningBanner(
                             message = result.errorMessage,
                             onViewSource = { mode = XmlViewMode.SOURCE }
                         )
-                    }
-                    if (result.truncated) {
+                    } else if (result.truncated) {
                         TruncationStrip("XML tree limited to ${XmlTreeParser.MAX_NODES} nodes.")
                     }
 
@@ -268,7 +271,11 @@ fun XmlStudioUi(
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
-                                    text = result.errorMessage ?: "Unable to build XML tree.",
+                                    text = if (content.truncated) {
+                                        "Large XML (> 2 MB) · Tree preview unavailable for truncated slice; view Source to inspect the initial 2 MB."
+                                    } else {
+                                        result.errorMessage ?: "Unable to build XML tree."
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

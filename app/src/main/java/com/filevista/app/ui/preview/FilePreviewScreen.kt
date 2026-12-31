@@ -239,10 +239,7 @@ fun FilePreviewScreen(
     }
 
     val readyContent = (state as? PreviewUiState.Ready)?.content
-    val zoomKey = when (readyContent) {
-        is PreviewContent.Pdf -> "${file.uriString}#page=${readyContent.pageIndex}"
-        else -> file.uriString
-    }
+    val zoomKey = file.uriString
     var zoom by rememberSaveable(zoomKey) { mutableFloatStateOf(1f) }
     var showInfo by rememberSaveable { mutableStateOf(false) }
     var showEditorUpgradeDialog by rememberSaveable { mutableStateOf(false) }
@@ -268,6 +265,7 @@ fun FilePreviewScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag(TestTags.PREVIEW_SCREEN),
+        containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             AnimatedVisibility(
@@ -594,7 +592,11 @@ fun FilePreviewScreen(
                                     onSelectPage = viewModel::showPdfPage,
                                     zoomKey = zoomKey,
                                     chromeVisible = immersiveChromeVisible,
-                                    onToggleChrome = { immersiveChromeVisible = !immersiveChromeVisible }
+                                    onToggleChrome = { immersiveChromeVisible = !immersiveChromeVisible },
+                                    getCachedPageBitmap = viewModel::getCachedPdfPage,
+                                    onLoadPageBitmap = viewModel::loadPdfPageForPager,
+                                    onPrefetchNeighbors = viewModel::prefetchPdfNeighbors,
+                                    onRequestSharpPage = viewModel::renderSharpPdfPage
                                 )
                             }
                         }

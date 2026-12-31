@@ -1,5 +1,6 @@
 package com.filevista.app.ui.editor
 
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.ViewGroup
@@ -45,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -123,11 +125,6 @@ fun TextEditorScreen(
         state.editorText.isDirty -> stringResource(R.string.editor_status_dirty)
         else -> stringResource(R.string.editor_status_saved)
     }
-    val statusColor = when {
-        state.isLoading || !state.isLoaded -> MaterialTheme.colorScheme.onSurfaceVariant
-        state.editorText.isDirty -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
 
     fun requestClose() {
         if (state.isSaving) return
@@ -145,13 +142,41 @@ fun TextEditorScreen(
         }
     }
 
+    val editorBarBg = if (!state.markdownPreview) {
+        if (useDarkCodeTheme) Color(0xFF161B22) else Color(0xFFF8FAFC)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val editorBarContent = if (!state.markdownPreview) {
+        if (useDarkCodeTheme) Color(0xFFE2E8F0) else Color(0xFF0F172A)
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val editorBarMuted = if (!state.markdownPreview) {
+        if (useDarkCodeTheme) Color(0xFF94A3B8) else Color(0xFF475569)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val editorStatusColor = when {
+        state.isLoading || !state.isLoaded -> editorBarMuted
+        state.editorText.isDirty -> MaterialTheme.colorScheme.primary
+        else -> editorBarMuted
+    }
+
     Scaffold(
         modifier = modifier
             .fillMaxSize()
             .testTag(TestTags.EDITOR_SCREEN),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             Column {
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = editorBarBg,
+                        titleContentColor = editorBarContent,
+                        navigationIconContentColor = editorBarContent,
+                        actionIconContentColor = editorBarContent
+                    ),
                     title = {
                         Column {
                             Text(
@@ -163,7 +188,7 @@ fun TextEditorScreen(
                             Text(
                                 text = "$extension · $statusLabel",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = statusColor
+                                color = editorStatusColor
                             )
                         }
                     },
@@ -577,6 +602,33 @@ private fun SoraEditableCodeView(
                     setScaleTextSizes(minSpPx, maxSpPx)
                     setLineNumberEnabled(true)
                     setPinLineNumber(true)
+                    setLineNumberAlign(Paint.Align.RIGHT)
+                    setLineNumberMarginLeft(
+                        TypedValue.applyDimension(
+                            TypedValue.COMPLEX_UNIT_DIP,
+                            10f,
+                            context.resources.displayMetrics
+                        )
+                    )
+                    setDividerMargin(
+                        TypedValue.applyDimension(
+                            TypedValue.COMPLEX_UNIT_DIP,
+                            8f,
+                            context.resources.displayMetrics
+                        ),
+                        TypedValue.applyDimension(
+                            TypedValue.COMPLEX_UNIT_DIP,
+                            12f,
+                            context.resources.displayMetrics
+                        )
+                    )
+                    setDividerWidth(
+                        TypedValue.applyDimension(
+                            TypedValue.COMPLEX_UNIT_DIP,
+                            1f,
+                            context.resources.displayMetrics
+                        )
+                    )
                     setHighlightCurrentLine(true)
                     setBlockLineEnabled(true)
                     setHighlightBracketPair(true)
@@ -675,15 +727,18 @@ private fun EditorUtilityBar(
     utf8Bytes: Int,
     maxBytes: Int
 ) {
-    val extendedColors = FileVistaTheme.colors
+    val barBg = if (darkCodeTheme) Color(0xFF161B22) else Color(0xFFF8FAFC)
+    val barBorder = if (darkCodeTheme) Color(0xFF242B3D) else Color(0xFFE2E8F0)
+    val barContent = if (darkCodeTheme) Color(0xFFCBD5E1) else Color(0xFF334155)
+    val barAccent = FileVistaTheme.colors.primaryAccent
     val overLimit = utf8Bytes > maxBytes
     Column(modifier = Modifier.fillMaxWidth()) {
-        HorizontalDivider(thickness = 1.dp, color = extendedColors.borderHairline)
+        HorizontalDivider(thickness = 1.dp, color = barBorder)
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(44.dp),
-            color = extendedColors.chromeSurface
+            color = barBg
         ) {
             Row(
                 modifier = Modifier
@@ -693,19 +748,19 @@ private fun EditorUtilityBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 val wrapBg = if (wordWrap) {
-                    extendedColors.primaryAccent.copy(alpha = 0.16f)
+                    barAccent.copy(alpha = 0.16f)
                 } else {
                     Color.Transparent
                 }
                 val wrapBorder = if (wordWrap) {
-                    extendedColors.primaryAccent
+                    barAccent
                 } else {
-                    extendedColors.borderHairline
+                    barBorder
                 }
                 val wrapTint = if (wordWrap) {
-                    extendedColors.primaryAccent
+                    barAccent
                 } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                    barContent
                 }
                 Row(
                     modifier = Modifier
@@ -741,7 +796,7 @@ private fun EditorUtilityBar(
                         } else {
                             "Switch to Obsidian Dark code theme"
                         },
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = barContent,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -751,13 +806,13 @@ private fun EditorUtilityBar(
                 Text(
                     text = "Ln $cursorLine, Col $cursorCol",
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = barContent,
                     maxLines = 1
                 )
                 Text(
                     text = "·",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = barContent
                 )
                 Text(
                     text = "${formatByteSize(utf8Bytes)} / ${maxBytes / 1024} KB",
@@ -765,7 +820,7 @@ private fun EditorUtilityBar(
                     color = if (overLimit) {
                         MaterialTheme.colorScheme.error
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        barContent
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

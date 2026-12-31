@@ -142,6 +142,121 @@ fun ImageReviewerUi(
         buildInfoStrip(metadata, formattedSize)
     }
 
+    val bottomChrome: @Composable () -> Unit = {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (infoSummary.isNotBlank()) {
+                Text(
+                    text = infoSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (backdrop == ImageBackdrop.DARK) Color(0xFFE2E8F0) else Color(0xFF0F172A),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (backdrop == ImageBackdrop.DARK) {
+                                Color(0xB30F172A)
+                            } else {
+                                Color(0xCCF8FAFC)
+                            }
+                        )
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+
+            FloatingPillBar {
+                if (!isVectorSvg) {
+                    TextButton(
+                        onClick = {
+                            zoom = 1f
+                            panOffset = Offset.Zero
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FitScreen,
+                            contentDescription = "Fit image to screen",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    TextButton(
+                        onClick = {
+                            val targetZoom = computeActualPixelsZoom(
+                                metadata = metadata,
+                                containerSize = containerSize
+                            )
+                            zoom = targetZoom
+                            panOffset = Offset.Zero
+                        }
+                    ) {
+                        Text(
+                            text = "1:1",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+
+                    Text(
+                        text = "${(zoom * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .testTag(TestTags.PREVIEW_ZOOM_LABEL)
+                    )
+                } else {
+                    Text(
+                        text = "SVG",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp)
+                            .testTag(TestTags.PREVIEW_ZOOM_LABEL)
+                    )
+                }
+
+                IconButton(
+                    onClick = { backdrop = backdrop.next() },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = when (backdrop) {
+                            ImageBackdrop.DARK -> Icons.Default.Contrast
+                            ImageBackdrop.WHITE -> Icons.Default.LightMode
+                            ImageBackdrop.CHECKERBOARD -> Icons.Default.GridOn
+                        },
+                        contentDescription = "Cycle backdrop (${backdrop.name})"
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        rotationDegrees = (rotationDegrees + 90) % 360
+                        panOffset = Offset.Zero
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.RotateRight,
+                        contentDescription = "Rotate 90 degrees"
+                    )
+                }
+
+                if (isAnimated && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    IconButton(
+                        onClick = { isPlaying = !isPlaying },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause animation" else "Play animation"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -150,168 +265,82 @@ fun ImageReviewerUi(
     ) {
         StudioBackdropCanvas(backdrop = backdrop, modifier = Modifier.fillMaxSize())
 
-        when {
-            sanitizedSvgHtml != null -> {
-                SandboxedSvgView(
-                    sanitizedHtml = sanitizedSvgHtml,
-                    rotationDegrees = rotationDegrees,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            bitmapContent != null && isAnimated && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && sourceUri != null -> {
-                AnimatedImageCanvas(
-                    sourceUri = sourceUri,
-                    fallbackBitmap = bitmapContent.bitmap,
-                    zoom = zoom,
-                    panOffset = panOffset,
-                    rotationDegrees = rotationDegrees,
-                    isPlaying = isPlaying,
-                    containerSize = containerSize,
-                    onZoomPanChange = { z, p ->
-                        zoom = z
-                        panOffset = p
-                    },
-                    onToggleChrome = onToggleChrome,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            bitmapContent != null -> {
-                LosslessRasterCanvas(
-                    content = bitmapContent,
-                    fileName = fileName,
-                    zoom = zoom,
-                    panOffset = panOffset,
-                    rotationDegrees = rotationDegrees,
-                    containerSize = containerSize,
-                    onZoomPanChange = { z, p ->
-                        zoom = z
-                        panOffset = p
-                    },
-                    onToggleChrome = onToggleChrome,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        AnimatedVisibility(
-            visible = chromeVisible,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 16.dp, start = 12.dp, end = 12.dp)
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (infoSummary.isNotBlank()) {
-                    Text(
-                        text = infoSummary,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (backdrop == ImageBackdrop.DARK) Color(0xFFE2E8F0) else Color(0xFF0F172A),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (backdrop == ImageBackdrop.DARK) {
-                                    Color(0xB30F172A)
-                                } else {
-                                    Color(0xCCF8FAFC)
-                                }
-                            )
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+        if (sanitizedSvgHtml != null) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Keep rotatable SVG viewport strictly above and clipped away from the bottom bar.
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clipToBounds()
+                ) {
+                    SandboxedSvgView(
+                        sanitizedHtml = sanitizedSvgHtml,
+                        rotationDegrees = rotationDegrees,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
-
-                FloatingPillBar {
-                    if (!isVectorSvg) {
-                        TextButton(
-                            onClick = {
-                                zoom = 1f
-                                panOffset = Offset.Zero
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.FitScreen,
-                                contentDescription = "Fit image to screen",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        TextButton(
-                            onClick = {
-                                val targetZoom = computeActualPixelsZoom(
-                                    metadata = metadata,
-                                    containerSize = containerSize
-                                )
-                                zoom = targetZoom
-                                panOffset = Offset.Zero
-                            }
-                        ) {
-                            Text(
-                                text = "1:1",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-
-                        Text(
-                            text = "${(zoom * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier
-                                .padding(horizontal = 4.dp)
-                                .testTag(TestTags.PREVIEW_ZOOM_LABEL)
-                        )
-                    } else {
-                        Text(
-                            text = "SVG",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp)
-                                .testTag(TestTags.PREVIEW_ZOOM_LABEL)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { backdrop = backdrop.next() },
-                        modifier = Modifier.size(36.dp)
+                AnimatedVisibility(
+                    visible = chromeVisible,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp, bottom = 16.dp, start = 12.dp, end = 12.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = when (backdrop) {
-                                ImageBackdrop.DARK -> Icons.Default.Contrast
-                                ImageBackdrop.WHITE -> Icons.Default.LightMode
-                                ImageBackdrop.CHECKERBOARD -> Icons.Default.GridOn
-                            },
-                            contentDescription = "Cycle backdrop (${backdrop.name})"
-                        )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            rotationDegrees = (rotationDegrees + 90) % 360
-                            panOffset = Offset.Zero
-                        },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.RotateRight,
-                            contentDescription = "Rotate 90 degrees"
-                        )
-                    }
-
-                    if (isAnimated && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        IconButton(
-                            onClick = { isPlaying = !isPlaying },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (isPlaying) "Pause animation" else "Play animation"
-                            )
-                        }
+                        bottomChrome()
                     }
                 }
+            }
+        } else {
+            when {
+                bitmapContent != null && isAnimated && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && sourceUri != null -> {
+                    AnimatedImageCanvas(
+                        sourceUri = sourceUri,
+                        fallbackBitmap = bitmapContent.bitmap,
+                        zoom = zoom,
+                        panOffset = panOffset,
+                        rotationDegrees = rotationDegrees,
+                        isPlaying = isPlaying,
+                        containerSize = containerSize,
+                        onZoomPanChange = { z, p ->
+                            zoom = z
+                            panOffset = p
+                        },
+                        onToggleChrome = onToggleChrome,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                bitmapContent != null -> {
+                    LosslessRasterCanvas(
+                        content = bitmapContent,
+                        fileName = fileName,
+                        zoom = zoom,
+                        panOffset = panOffset,
+                        rotationDegrees = rotationDegrees,
+                        containerSize = containerSize,
+                        onZoomPanChange = { z, p ->
+                            zoom = z
+                            panOffset = p
+                        },
+                        onToggleChrome = onToggleChrome,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = chromeVisible,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp, start = 12.dp, end = 12.dp)
+            ) {
+                bottomChrome()
             }
         }
     }
@@ -714,7 +743,11 @@ private fun SandboxedSvgView(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .clipToBounds()
+    ) {
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()

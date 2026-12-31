@@ -26,6 +26,9 @@ import com.filevista.app.engine.image.ImageTechMetadata
 import com.filevista.app.engine.image.VectorSvgSandbox
 import com.filevista.app.engine.image.formatExposureTime
 import com.filevista.app.engine.image.formatMegapixels
+import com.filevista.app.engine.nativecore.NativeCoreBridge
+import com.filevista.app.engine.nativecore.NativeFileStaging
+import com.filevista.app.engine.nativecore.NativeTextWindow
 import com.filevista.app.engine.presentation.LegacyPptParser
 import com.filevista.app.engine.presentation.OdpParser
 import com.filevista.app.engine.spreadsheet.LegacyXlsParser
@@ -34,6 +37,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -46,8 +50,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-class FilePreviewRepository(
-    private val contentResolver: ContentResolver
+class FilePreviewRepository @JvmOverloads constructor(
+    private val contentResolver: ContentResolver,
+    private val cacheDir: File? = null
 ) {
     private var pdfUri: Uri? = null
     private var pdfDescriptor: ParcelFileDescriptor? = null
@@ -103,13 +108,13 @@ class FilePreviewRepository(
             PreviewKind.PPTX -> readPptx(uri, file.sizeBytes)
             PreviewKind.ODP -> readOdp(uri, file.sizeBytes)
             PreviewKind.PPT -> readPpt(uri, file.sizeBytes)
-            PreviewKind.TEXT -> readText(uri, "TEXT")
-            PreviewKind.MARKDOWN -> readText(uri, "Markdown")
-            PreviewKind.JSON -> readJson(uri)
-            PreviewKind.CSV -> readCsv(uri)
+            PreviewKind.TEXT -> readText(uri, "TEXT", file.sizeBytes)
+            PreviewKind.MARKDOWN -> readText(uri, "Markdown", file.sizeBytes)
+            PreviewKind.JSON -> readJson(uri, file.sizeBytes)
+            PreviewKind.CSV -> readCsv(uri, file.sizeBytes)
             PreviewKind.HTML -> readHtml(uri)
-            PreviewKind.XML -> readText(uri, "XML")
-            PreviewKind.CODE -> readText(uri, file.fileType.displayName)
+            PreviewKind.XML -> readText(uri, "XML", file.sizeBytes)
+            PreviewKind.CODE -> readText(uri, file.fileType.displayName, file.sizeBytes)
             PreviewKind.IMAGE -> readImage(uri, file.name, effectiveMime, file.sizeBytes)
             PreviewKind.SVG -> readSvg(uri, file.sizeBytes)
             PreviewKind.UNSUPPORTED -> loadWithMagicByteSniff(uri, file)
@@ -250,13 +255,22 @@ class FilePreviewRepository(
         return if (total == buffer.size) buffer else buffer.copyOf(total)
     }
 
+    @JvmOverloads
     @Synchronized
-    fun renderPdfPage(file: FileItem, pageIndex: Int): PreviewContent.Pdf {
-        return renderPdfPage(parseContentUri(file.uriString), pageIndex)
+    fun renderPdfPage(
+        file: FileItem,
+        pageIndex: Int,
+        scaleMultiplier: Float = 1f
+    ): PreviewContent.Pdf {
+        return renderPdfPage(parseContentUri(file.uriString), pageIndex, scaleMultiplier)
     }
 
     @Synchronized
-    private fun renderPdfPage(uri: Uri, pageIndex: Int): PreviewContent.Pdf {
+    private fun renderPdfPage(
+        uri: Uri,
+        pageIndex: Int,
+        scaleMultiplier: Float = 1f
+    ): PreviewContent.Pdf {
         val renderer = getPdfRenderer(uri)
         if (renderer.pageCount == 0) throw IOException("This PDF has no pages.")
         if (pageIndex !in 0 until renderer.pageCount) {
@@ -268,8 +282,9 @@ class FilePreviewRepository(
             if (page.width <= 0 || page.height <= 0) {
                 throw IOException("This PDF page has invalid dimensions.")
             }
+            val targetScale = PDF_TARGET_RENDER_SCALE * scaleMultiplier.coerceIn(1f, 2.5f)
             val scale = min(
-                PDF_TARGET_RENDER_SCALE,
+                targetScale,
                 min(
                     MAX_PDF_RENDER_DIMENSION.toFloat() / page.width,
                     MAX_PDF_RENDER_DIMENSION.toFloat() / page.height
@@ -379,6 +394,7 @@ class FilePreviewRepository(
 
     private fun readDocx(uri: Uri, sizeBytes: Long): PreviewContent.Docx {
         ensureOoxmlSizeLimit(sizeBytes)
+        tryNativeDocx(uri, sizeBytes)?.let { return it }
         val input = openInputStreamSafely(uri, "Unable to open this DOCX document.")
         return SizeLimitedInputStream(
             input = input,
@@ -433,6 +449,7 @@ class FilePreviewRepository(
 
     private fun readXlsx(uri: Uri, sizeBytes: Long): PreviewContent.Xlsx {
         ensureOoxmlSizeLimit(sizeBytes)
+        tryNativeSpreadsheet(uri, "xlsx", sizeBytes)?.let { return it }
         val input = openInputStreamSafely(uri, "Unable to open this XLSX workbook.")
         return SizeLimitedInputStream(
             input = input,
@@ -443,6 +460,7 @@ class FilePreviewRepository(
 
     private fun readOds(uri: Uri, sizeBytes: Long): PreviewContent.Xlsx {
         ensureOoxmlSizeLimit(sizeBytes)
+        tryNativeSpreadsheet(uri, "ods", sizeBytes)?.let { return it }
         val input = openInputStreamSafely(uri, "Unable to open this ODS spreadsheet.")
         return SizeLimitedInputStream(
             input = input,
@@ -453,6 +471,7 @@ class FilePreviewRepository(
 
     private fun readXls(uri: Uri, sizeBytes: Long): PreviewContent.Xlsx {
         ensureOoxmlSizeLimit(sizeBytes)
+        tryNativeSpreadsheet(uri, "xls", sizeBytes)?.let { return it }
         val bounded = readOfficeBytes(uri, "Unable to open this XLS workbook.")
         val sniff = MagicBytesSniffer.sniff(bounded)
         return if (sniff.format == SniffedFormat.ZIP_CONTAINER) {
@@ -469,6 +488,7 @@ class FilePreviewRepository(
 
     private fun readPptx(uri: Uri, sizeBytes: Long): PreviewContent.Pptx {
         ensureOoxmlSizeLimit(sizeBytes)
+        tryNativePptx(uri, sizeBytes)?.let { return it }
         val input = openInputStreamSafely(uri, "Unable to open this PPTX presentation.")
         return SizeLimitedInputStream(
             input = input,
@@ -538,14 +558,103 @@ class FilePreviewRepository(
         }
     }
 
-    private fun readText(uri: Uri, language: String): PreviewContent.Text {
+    private fun tryNativeSpreadsheet(
+        uri: Uri,
+        extension: String,
+        sizeBytes: Long
+    ): PreviewContent.Xlsx? {
+        val dir = cacheDir ?: return null
+        if (!NativeCoreBridge.isAvailable || sizeBytes > MAX_OOXML_FILE_BYTES) return null
+        return NativeFileStaging.withStagedStream(
+            cacheDir = dir,
+            extension = extension,
+            maxBytes = MAX_OOXML_FILE_BYTES,
+            openStream = { openInputStreamSafely(uri, "Unable to open this spreadsheet.") },
+            block = { staged -> NativeCoreBridge.parseSpreadsheet(staged.absolutePath) }
+        )
+    }
+
+    private fun tryNativeDocx(uri: Uri, sizeBytes: Long): PreviewContent.Docx? {
+        val dir = cacheDir ?: return null
+        if (!NativeCoreBridge.isAvailable || sizeBytes > MAX_OOXML_FILE_BYTES) return null
+        return NativeFileStaging.withStagedStream(
+            cacheDir = dir,
+            extension = "docx",
+            maxBytes = MAX_OOXML_FILE_BYTES,
+            openStream = { openInputStreamSafely(uri, "Unable to open this DOCX document.") },
+            block = { staged -> NativeCoreBridge.parseDocx(staged.absolutePath) }
+        )
+    }
+
+    private fun tryNativePptx(uri: Uri, sizeBytes: Long): PreviewContent.Pptx? {
+        val dir = cacheDir ?: return null
+        if (!NativeCoreBridge.isAvailable || sizeBytes > MAX_OOXML_FILE_BYTES) return null
+        return NativeFileStaging.withStagedStream(
+            cacheDir = dir,
+            extension = "pptx",
+            maxBytes = MAX_OOXML_FILE_BYTES,
+            openStream = { openInputStreamSafely(uri, "Unable to open this PPTX presentation.") },
+            block = { staged -> NativeCoreBridge.parsePptx(staged.absolutePath) }
+        )
+    }
+
+    private fun tryNativeTextWindow(uri: Uri, sizeBytes: Long): NativeTextWindow? {
+        val dir = cacheDir ?: return null
+        if (!NativeCoreBridge.isAvailable || sizeBytes <= NATIVE_TEXT_THRESHOLD_BYTES) return null
+        if (sizeBytes > MAX_NATIVE_TEXT_STAGE_BYTES) return null
+        return NativeFileStaging.withStagedStream(
+            cacheDir = dir,
+            extension = "txt",
+            maxBytes = MAX_NATIVE_TEXT_STAGE_BYTES,
+            openStream = { openInputStreamSafely(uri, "Unable to open this file.") },
+            block = { staged ->
+                NativeCoreBridge.readTextWindow(
+                    path = staged.absolutePath,
+                    startLine = 0,
+                    lineCount = NativeCoreBridge.DEFAULT_TEXT_LINES,
+                    maxBytes = MAX_TEXT_BYTES
+                )
+            }
+        )
+    }
+
+    private fun readText(uri: Uri, language: String, sizeBytes: Long = -1L): PreviewContent.Text {
+        tryNativeTextWindow(uri, sizeBytes)?.let { window ->
+            if (window.text.isNotBlank()) {
+                val warning = if (window.truncated) {
+                    "Large file (${window.totalLines} lines) · Showing first ${window.returnedLines} lines via native engine."
+                } else {
+                    null
+                }
+                return PreviewContent.Text(
+                    value = window.text,
+                    language = language,
+                    truncated = window.truncated,
+                    warning = warning
+                )
+            }
+        }
         val bounded = readBounded(uri, MAX_TEXT_BYTES)
         val text = decodeText(bounded.bytes, bounded.truncated)
         if (text.isBlank()) throw IOException("This file is empty.")
         return PreviewContent.Text(text, language, truncated = bounded.truncated)
     }
 
-    private fun readJson(uri: Uri): PreviewContent.Text {
+    private fun readJson(uri: Uri, sizeBytes: Long = -1L): PreviewContent.Text {
+        tryNativeTextWindow(uri, sizeBytes)?.let { window ->
+            if (window.text.isNotBlank()) {
+                return PreviewContent.Text(
+                    value = window.text,
+                    language = "JSON",
+                    truncated = window.truncated,
+                    warning = if (window.truncated) {
+                        "Large JSON file (${window.totalLines} lines) · Showing the beginning via native engine."
+                    } else {
+                        null
+                    }
+                )
+            }
+        }
         val bounded = readBounded(uri, MAX_TEXT_BYTES)
         val source = decodeText(bounded.bytes, bounded.truncated)
         if (source.isBlank()) throw IOException("This file is empty.")
@@ -607,7 +716,16 @@ class FilePreviewRepository(
         }
     }
 
-    private fun readCsv(uri: Uri): PreviewContent.Csv {
+    private fun readCsv(uri: Uri, sizeBytes: Long = -1L): PreviewContent.Csv {
+        tryNativeTextWindow(uri, sizeBytes)?.let { window ->
+            if (window.text.isNotBlank()) {
+                val result = CsvParser.parse(window.text, MAX_CSV_ROWS, MAX_CSV_COLUMNS)
+                return PreviewContent.Csv(
+                    rows = result.rows,
+                    truncated = window.truncated || result.truncated
+                )
+            }
+        }
         val bounded = readBounded(uri, MAX_TEXT_BYTES)
         val source = decodeText(bounded.bytes, bounded.truncated)
         if (source.isBlank()) throw IOException("This file is empty.")
@@ -1004,6 +1122,8 @@ class FilePreviewRepository(
         private const val SVG_TAG_OPEN_BYTE = 0x3C // '<'
 
         private const val MAX_TEXT_BYTES = 2 * 1024 * 1024
+        private const val NATIVE_TEXT_THRESHOLD_BYTES = 512L * 1024L
+        private const val MAX_NATIVE_TEXT_STAGE_BYTES = 100L * 1024L * 1024L
 
         /** Phase 6B-1 (S0-B): pretty-printing is opt-in only for JSON up to this size, because
          * `JSONObject.toString(2)` can emit several times the input length.

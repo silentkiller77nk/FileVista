@@ -12,10 +12,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -427,10 +429,13 @@ fun FileVistaNavHost(
         NavHost(
             navController = navController,
             startDestination = Screen.route(Screen.Home),
-            enterTransition = { fadeIn(animationSpec = tween(180)) },
-            exitTransition = { fadeOut(animationSpec = tween(180)) },
+            enterTransition = { fadeIn(animationSpec = tween(140)) },
+            exitTransition = { fadeOut(animationSpec = tween(90)) },
+            popEnterTransition = { fadeIn(animationSpec = tween(140)) },
+            popExitTransition = { fadeOut(animationSpec = tween(90)) },
             modifier = Modifier
                 .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
                 .consumeWindowInsets(paddingValues)
                 .padding(paddingValues)
         ) {
@@ -500,7 +505,10 @@ fun FileVistaNavHost(
                 val factory = remember(uriString) {
                     FilePreviewViewModelFactory(
                         file = file,
-                        repository = FilePreviewRepository(context.applicationContext.contentResolver),
+                        repository = FilePreviewRepository(
+                            contentResolver = context.applicationContext.contentResolver,
+                            cacheDir = context.applicationContext.cacheDir
+                        ),
                         refreshMetadata = { item -> repository.refreshFile(item) }
                     )
                 }

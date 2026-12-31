@@ -212,7 +212,13 @@ $sanitizedSvg
             javaScriptEnabled = false
             allowFileAccess = false
             allowContentAccess = false
-            blockNetworkLoads = true
+            // WHY: Keep blockNetworkLoads = false so Chromium routes the virtual
+            // https://filevista.offline/render.html request into shouldInterceptRequest
+            // instead of aborting early with ERR_HTTP_RESPONSE_CODE_FAILURE on some
+            // WebView builds. OfflineStreamWebViewClient still fails closed with HTTP 403
+            // for every non-exact URL, enforces CSP default-src 'none', disables JS,
+            // file/content/DOM storage, and returns true in shouldOverrideUrlLoading.
+            blockNetworkLoads = false
             blockNetworkImage = true
             domStorageEnabled = false
             @Suppress("DEPRECATION") // Kept disabled as defense-in-depth for offline sandbox.

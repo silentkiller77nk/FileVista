@@ -49,6 +49,7 @@ fun FavoritesScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag(TestTags.FAVORITES_SCREEN),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = {
